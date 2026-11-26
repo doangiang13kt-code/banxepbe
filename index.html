@@ -992,7 +992,7 @@ function remember(f, key, g) {
   if (!f.file) return;
   if (!GEO.has(f.file)) GEO.set(f.file, new Map());
   const m = GEO.get(f.file); if (m.size > 6) m.clear();
-  m.set(key, { thumb: f.thumb, loops: g.loops, occ: g.occ });
+  m.set(key, { thumb: f.thumb, loops: g.loops, occ: g.occ, outer: f.ai ? f.ai.outer : null });
 }
 async function buildGeometry(p) {
   // kích thước thật (mm) của từng file
@@ -1025,7 +1025,7 @@ async function buildGeometry(p) {
     progress(i++ / S.files.length * 0.9, 'Tính đường cắt ' + f.name);
     await sleep();
     Object.assign(f, { gwc, ghc, BW: gw * r, BH: gh * r });
-    if (hit) { Object.assign(f, hit); continue; }
+    if (hit) { Object.assign(f, { thumb: hit.thumb, loops: hit.loops, occ: hit.occ }); if (f.ai) f.ai.outer = hit.outer; continue; }
     const cv = new OffscreenCanvas(gw, gh), cx = cv.getContext('2d', { willReadFrequently: true });
     const bmp = await bmpP;
     f.thumb = bmp;
@@ -2314,12 +2314,14 @@ async function run(force, retried) {
   let again = false;
   try {
     const p = params(), gk = [p.off, p.shape, p.join, p.tol, p.gap, p.srcDpi, p.forceW, S.files.length, S.files[0].name].join('|');
-    if (p.machine !== 'tranh' && S.files.some(f => f.ai)) { // file AI/PDF có đường cắt sẵn chỉ làm cho máy cắt Tranh, máy bế HBC giữ nguyên như cũ
+    if (force || gk !== geoKey || !S.geo) { S.geo = await buildGeometry(p); geoKey = gk; }
+    // máy bế HBC chỉ nhận file AI/PDF đã có đường cắt bao ngoài (dùng đúng đường đó); file phải để app tạo đường bo thì chỉ làm cho máy cắt Tranh
+    const noOuter = p.machine !== 'tranh' ? S.files.filter(f => f.ai && !f.ai.outer) : [];
+    if (noOuter.length) {
       S.plan = null; renderStats(); draw(); $('btnCorel').disabled = true; S.busy = false;
-      progress(0, 'File AI/PDF chỉ dùng cho máy cắt Tranh: chọn máy cắt Tranh, hoặc bỏ file AI ra khỏi thư mục để in máy bế HBC.', 'err');
+      progress(0, 'Máy bế HBC chỉ nhận file AI/PDF có sẵn đường cắt bao ngoài. Chưa có: ' + [...new Set(noOuter.map(f => f.file.name))].join(', ') + ' — chọn máy cắt Tranh, hoặc bỏ file đó ra khỏi thư mục.', 'err');
       return;
     }
-    if (force || gk !== geoKey || !S.geo) { S.geo = await buildGeometry(p); geoKey = gk; }
     progress(0.95, 'Đang tìm cách xếp tối ưu…'); await sleep();
     S.plan = await planLayout(S.geo, p); S.sheet = Math.min(S.sheet, S.plan ? S.plan.sheets.length - 1 : 0);
     if (S.plan) S.plan.sheets.forEach((sh, i, a) => sh.name = S.folder + (a.length > 1 ? '_' + (i + 1) : ''));
