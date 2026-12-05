@@ -188,6 +188,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
   <div class="sec">
     <h2>5 · Xuất file</h2>
     <label>DPI file in<input type="number" id="dpi" value="200" min="72" max="1200"></label>
+    <label class="chk"><input type="checkbox" id="keepRes" checked> Giữ độ nét ảnh gốc (ảnh nét hơn DPI trên thì xuất theo DPI của ảnh, tối đa 720)</label>
     <div hidden> <!-- cài đặt cố định: chỉ sửa trong mã -->
     <label class="chk"><input type="checkbox" id="alpha" checked> Giữ nền trong suốt (kênh Alpha)</label>
     <label class="chk"><input type="checkbox" id="label" checked> In tên file ở giữa, dưới cùng tờ</label>
@@ -790,8 +791,22 @@ async function aiRender(f, ppm) {
   const bmp = await createImageBitmap(cv); cv.width = cv.height = 0;
   return bmp;
 }
-async function sourceOf(f) {
-  if (f.ai) { if (!f.src || f.srcW !== f.w) { f.src = await aiRender(f, 300 / 25.4); f.srcW = f.w; } return f.src; } // vector: dựng theo cỡ in
+// DPI thật của ảnh ở cỡ in (file AI/PDF toàn vector: coi như 300, vì vẽ ở DPI nào cũng nét)
+const fileDpi = f => f.ai ? (f.ai.imgDpi ? f.ai.imgDpi * f.ai.wmm / f.w : 300) : f.pw / (f.w / 25.4);
+// DPI xuất của 1 tờ: không thấp hơn DPI đặt; ảnh nét hơn thì theo ảnh nét nhất (tối đa 720), giới hạn cỡ ảnh để không thiếu bộ nhớ
+function outDpi(sh, p) {
+  if (!p.keepRes) return p.dpi;
+  let d = p.dpi;
+  for (const it of sh.items) { const v = fileDpi(S.files[it.fi]); if (v > d) d = v; }
+  d = Math.min(d, 720, 30000 / (sh.W / 25.4), 30000 / (sh.H / 25.4), Math.sqrt(200e6 / (sh.W * sh.H)) * 25.4);
+  return Math.max(p.dpi, d); // giữ số lẻ: ảnh nét nhất được đặt đúng 1 điểm ảnh gốc = 1 điểm ảnh in, không thu/phóng
+}
+async function sourceOf(f, ppm) {
+  if (f.ai) { // vector: dựng theo cỡ in, đủ nét cho DPI xuất (ppm = điểm ảnh / mm trên tờ in)
+    const q = Math.max(300 / 25.4, (ppm || 0) * f.w / f.ai.wmm);
+    if (!f.src || f.srcW !== f.w || f.srcQ < q) { f.src = await aiRender(f, q); f.srcW = f.w; f.srcQ = q; }
+    return f.src;
+  }
   if (!f.tif) return f.file;
   if (!f.src) { const d = await decodeTIFF(f.file); f.src = d.bmp; f.spotSrc = d.spot; }
   return f.src;
@@ -960,7 +975,7 @@ function params() {
     origin: $('origin').value, swap: $('swap').checked, mark: $('mark').checked, overcut: Math.max(0, n('overcut')),
     markSeg: Math.max(100, n('markSeg') * 10), markLen: Math.max(3, n('markLen')), markTh: Math.max(0.1, n('markTh')),
     machine: $('machine').value, dotD: Math.max(1, n('dotD')), hbcSeg: n('hbcSeg') || 600,
-    dpi: n('dpi') || 200, alpha: $('alpha').checked, comp: $('comp').value,
+    dpi: n('dpi') || 200, keepRes: $('keepRes').checked, alpha: $('alpha').checked, comp: $('comp').value,
     label: $('label').checked, spot: $('spot').checked, lightMin: $('spotMode').value === 'vung' && $('lightOn').checked ? Math.min(255, Math.max(0, n('lightMin'))) : 256, // 256 = không có vùng nhạt → tô đều spotShrink: Math.max(0, n('spotShrink')),
     spotVal: (h => /^[0-9a-f]{6}$/i.test(h) ? Math.round(0.299 * parseInt(h.slice(0, 2), 16) + 0.587 * parseInt(h.slice(2, 4), 16) + 0.114 * parseInt(h.slice(4), 16)) : 77)($('spotHex').value.trim().replace('#', ''))
   };
@@ -2119,7 +2134,8 @@ function shrinkKeepThin(M, W, H, R) {
 }
 async function buildTIF(sh, p, onp) {
   await lutReady;
-  const s = p.dpi / 25.4, W = Math.max(1, Math.round(sh.W * s)), H = Math.max(1, Math.round(sh.H * s));
+  const dpi = outDpi(sh, p), s = dpi / 25.4, W = Math.max(1, Math.round(sh.W * s)), H = Math.max(1, Math.round(sh.H * s));
+  sh.outDpi = dpi;
   const spot = p.machine === 'hbc' && p.spot, spp = 4 + (p.alpha ? 1 : 0) + (spot ? 1 : 0), RPS = Math.max(8, Math.min(256, Math.floor(4e6 / (W * 4))));
   // kênh Spot1 = phần hình thu vào R px (đĩa tròn, như Select > Modify > Contract của Photoshop), chỗ hẹp giữ nguyên;
   // file có sẵn kênh Spot1 thì chép kênh đó. Dải vẽ dư X hàng trên/dưới để phép co/giãn ở mép dải vẫn đúng
@@ -2134,7 +2150,7 @@ async function buildTIF(sh, p, onp) {
     const f = S.files[it.fi];
     const sz = { resizeWidth: Math.max(1, Math.round(f.w * s)), resizeHeight: Math.max(1, Math.round(f.h * s)), resizeQuality: 'high' };
     if (!f.big || f.bigKey !== sz.resizeWidth + 'x' + sz.resizeHeight) {
-      f.big = await createImageBitmap(await sourceOf(f), sz); f.bigKey = sz.resizeWidth + 'x' + sz.resizeHeight;
+      f.big = await createImageBitmap(await sourceOf(f, s), sz); f.bigKey = sz.resizeWidth + 'x' + sz.resizeHeight;
       f.spotBig = f.spotSrc ? await createImageBitmap(f.spotSrc, sz) : null;
     }
   }
@@ -2145,9 +2161,12 @@ async function buildTIF(sh, p, onp) {
       if (it.iy1 * s < top - 2 || it.iy0 * s > top + EH + 2) continue;
       const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k);
       const T = [s * a, s * b, s * c, s * d, s * (e + it.bx), s * (g + it.by) - top];
-      cx.setTransform(...T); cx.drawImage(f.big, G.P, G.P, f.w, f.h);
-      if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, G.P, G.P, f.w, f.h); }
-      else if (own) { mcx.setTransform(...T); mcx.drawImage(f.big, G.P, G.P, f.w, f.h); }
+      // đặt ảnh đúng lưới điểm ảnh, tỉ lệ 1:1 với ảnh đã thu sẵn: không nội suy lần 2 nên không bị nhoè (lệch tối đa nửa điểm ảnh)
+      const ox = T[0] * G.P + T[2] * G.P + T[4], oy = T[1] * G.P + T[3] * G.P + T[5], dw = f.big.width / s, dh = f.big.height / s;
+      T[4] += Math.round(ox) - ox; T[5] += Math.round(oy) - oy;
+      cx.setTransform(...T); cx.drawImage(f.big, G.P, G.P, dw, dh);
+      if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, G.P, G.P, dw, dh); }
+      else if (own) { mcx.setTransform(...T); mcx.drawImage(f.big, G.P, G.P, dw, dh); }
     }
     let px = cx.getImageData(0, 0, W, EH).data, fill = null, sd = null;
     if (spot) {
@@ -2207,7 +2226,7 @@ async function buildTIF(sh, p, onp) {
     onp(y0 / H); await sleep();
   }
   const E = [[256, 4, [W]], [257, 4, [H]], [258, 3, Array(spp).fill(8)], [259, 3, [p.comp === 'lzw' ? 5 : p.comp === 'zip' ? 8 : 1]], [262, 3, [5]],
-  [273, 4, offs], [277, 3, [spp]], [278, 4, [RPS]], [279, 4, cnts], [282, 5, [p.dpi, 1]], [283, 5, [p.dpi, 1]], [284, 3, [1]], [296, 3, [2]]];
+  [273, 4, offs], [277, 3, [spp]], [278, 4, [RPS]], [279, 4, cnts], [282, 5, [Math.round(dpi * 1000), 1000]], [283, 5, [Math.round(dpi * 1000), 1000]], [284, 3, [1]], [296, 3, [2]]];
   if (p.comp !== 'none') E.push([317, 3, [2]]);
   E.push([332, 3, [1]]);
   const xs = [...(p.alpha ? [1] : []), ...(spot ? [0] : [])];
