@@ -128,6 +128,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
     <div class="note">Trong cùng 1 hình, khe giữa 2 đoạn đường cắt hẹp hơn số này sẽ được nối thành 1 đường bo liền. Hai hình khác nhau không bao giờ bị nối. 0 = tắt.</div>
     <label>Kiểu đường bế<select id="shape"><option value="contour" selected>Theo viền hình</option><option value="rect">Vuông (chữ nhật bao hình)</option><option value="line">Chia vạch (xếp thành hàng, bế đường thẳng)</option></select></label>
     <div class="note" id="lineNote" hidden>Chia vạch: tem xếp thành từng hàng sát nhau, dao cắt các đường thẳng chạy suốt giữa 2 hàng và giữa 2 tem. Đường cắt cách mép hình theo ô Đường cắt (+4 mm bo ra: 2 tem cách nhau 8 mm; sát viền: 2 tem sát nhau). Chế độ cắt vào trong được tính như sát viền.</div>
+    <label class="chk"><input type="checkbox" id="holes"> Cắt lỗ rỗng bên trong hình và xếp hình khác vào lỗ</label>
+    <label>Lỗ nhỏ nhất được cắt (mm)<input type="number" id="holeMin" value="15" min="2" max="500" step="1"></label>
+    <div class="note">Chỉ với kiểu đường bế theo viền hình. Lỗ trong suốt nằm hẳn bên trong hình, rộng từ số này trở lên, được cắt riêng (cách mép hình đúng khoảng bo); hình nhỏ được xếp vào lỗ nếu vừa. Lỗ nhỏ hơn giữ nguyên như cũ (không cắt). File AI/PDF có sẵn nét cắt lỗ bên trong cũng được xếp hình vào lỗ. Máy cắt sẽ cắt hình trong lỗ trước, rồi tới lỗ, cuối cùng là viền ngoài.</div>
     <label>Độ sai lệch cho phép (mm)<input type="number" id="tol" value="0.1" min="0.02" max="1" step="0.02"></label>
     <div class="note">Sai lệch càng lớn thì càng ít điểm, máy chạy càng nhanh. 0,1 mm là mức khuyên dùng.</div>
   </div>
@@ -969,7 +972,7 @@ function params() {
   const mode = document.querySelector('input[name=mode]:checked').value;
   const om = Math.max(0, n('offMm'));
   const p = {
-    off: Math.max($('shape').value === 'line' ? 0 : -1e9, mode === 'out' ? om : mode === 'in' ? -om : 0), tol: Math.max(0.02, n('tol')), shape: $('shape').value, join: Math.max(0, n('join')), srcDpi: n('srcDpi') || 300, forceW: n('forceW'),
+    off: Math.max($('shape').value === 'line' ? 0 : -1e9, mode === 'out' ? om : mode === 'in' ? -om : 0), tol: Math.max(0.02, n('tol')), shape: $('shape').value, join: Math.max(0, n('join')), holes: $('holes').checked && $('shape').value === 'contour', holeMin: Math.max(2, n('holeMin')), srcDpi: n('srcDpi') || 300, forceW: n('forceW'),
     maxW: n('maxW') * 10, maxH: n('maxH') * 10, gap: Math.max(0, n('gap')), setGap: Math.max(0, n('setGap')), margin: Math.max(0, n('margin')),
     copies: Math.max(1, Math.round(n('copies'))), fill: $('fill').checked, group: $('group').checked, rot: $('rot').checked, optSec: n('optSec'),
     origin: $('origin').value, swap: $('swap').checked, mark: $('mark').checked, overcut: Math.max(0, n('overcut')),
@@ -1029,7 +1032,7 @@ async function buildGeometry(p) {
   const jobs = S.files.map(f => {
     const gwc = Math.ceil((f.w + 2 * P) / pres), ghc = Math.ceil((f.h + 2 * P) / pres), gw = gwc * fk, gh = ghc * fk;
     const bw = Math.max(1, Math.round(f.w / r)), bh = Math.max(1, Math.round(f.h / r));
-    const key = [f.piece || 0, bw, bh, gw, gh, P, r, p.off, p.gap, p.join, p.shape, p.tol, ALPHA_MIN].join();
+    const key = [f.piece || 0, bw, bh, gw, gh, P, r, p.off, p.gap, p.join, p.shape, p.tol, ALPHA_MIN, p.holes ? p.holeMin : 0].join();
     const memo = f.file && GEO.get(f.file), hit = memo && memo.get(key);
     const bmp = hit ? null : (async () => createImageBitmap(await sourceOf(f), { resizeWidth: bw, resizeHeight: bh, resizeQuality: 'high' }))();
     if (bmp) bmp.catch(() => { }); // lỗi được báo khi chờ bên dưới
@@ -1060,11 +1063,17 @@ async function buildGeometry(p) {
         aiLoops.push(L);
         cx.beginPath(); L.forEach(([x, y], j) => j ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.closePath(); cx.fill();
       }
-      const q = cx.getImageData(0, 0, gw, gh).data;
+      const q = cx.getImageData(0, 0, gw, gh).data, q0 = q;
       let all = 0, inside = 0;
       for (let j = 0; j < N; j++) if (m[j]) { all++; if (q[j * 4 + 3] > 0) inside++; }
       f.ai.outer = !all || inside >= 0.98 * all;
       if (f.ai.outer) { // nét cắt của file bao kín gần hết hình (≥ 98%) = đã có đường bo ngoài: giữ nguyên, không tạo thêm
+        let q = q0;
+        if (p.holes) { // cắt lỗ: tô chẵn-lẻ để phần trong nét cắt lỗ (không có hình) thành chỗ trống, xếp được hình khác vào
+          cx.clearRect(0, 0, gw * r, gh * r); cx.beginPath();
+          for (const L of aiLoops) { L.forEach(([x, y], j) => j ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.closePath(); }
+          cx.fill('evenodd'); q = cx.getImageData(0, 0, gw, gh).data;
+        }
         const dC = new Float64Array(N);
         for (let j = 0; j < N; j++) dC[j] = m[j] || q[j * 4 + 3] > 0 ? 0 : 1e20;
         edt(dC, gw, gh);
@@ -1089,6 +1098,25 @@ async function buildGeometry(p) {
       if (x > 0) st.push(k - 1); if (x < gw - 1) st.push(k + 1);
       if (k >= gw) st.push(k - gw); if (k < N - gw) st.push(k + gw);
     }
+    // cắt lỗ: lỗ trong suốt nằm trong hình, rộng (đường tròn lớn nhất lọt vào lỗ) ≥ holeMin, coi như bên ngoài → có đường cắt riêng, xếp được hình vào
+    const hole = p.holes ? new Uint8Array(N) : null;
+    if (hole) {
+      const dH = new Float64Array(N);
+      for (let k = 0; k < N; k++) dH[k] = !out[k] && !m[k] ? 1e20 : 0;
+      edt(dH, gw, gh);
+      const lab = new Int32Array(N), lim = (p.holeMin / 2 / r) ** 2;
+      for (let s0 = 0, id = 0; s0 < N; s0++) {
+        if (dH[s0] === 0 || lab[s0]) continue;
+        id++; const comp = []; let big = false; st.push(s0);
+        while (st.length) {
+          const k = st.pop(); if (lab[k] || dH[k] === 0) continue; lab[k] = id; comp.push(k);
+          if (dH[k] >= lim) big = true;
+          const x = k % gw;
+          if (x > 0) st.push(k - 1); if (x < gw - 1) st.push(k + 1);
+          if (k >= gw) st.push(k - gw); if (k < N - gw) st.push(k + gw);
+        }
+        if (big) for (const k of comp) { out[k] = 1; hole[k] = 1; }      }
+    }
     const dO = new Float64Array(N), dI = new Float64Array(N);
     for (let k = 0; k < N; k++) { dO[k] = out[k] ? 1e20 : 0; dI[k] = out[k] ? 0 : 1e20; }
     edt(dO, gw, gh); edt(dI, gw, gh);
@@ -1107,6 +1135,7 @@ async function buildGeometry(p) {
     const reach = new Uint8Array(N);
     for (let x = 0; x < gw; x++) st.push(x, (gh - 1) * gw + x);
     for (let y = 0; y < gh; y++) st.push(y * gw, y * gw + gw - 1);
+    if (hole) for (let k = 0; k < N; k++) if (hole[k] && F[k] >= 0) st.push(k); // lỗ được cắt cũng là "bên ngoài"
     while (st.length) {
       const k = st.pop(); if (reach[k] || F[k] < 0) continue; reach[k] = 1;
       const x = k % gw;
@@ -1130,7 +1159,7 @@ async function buildGeometry(p) {
       for (let L of contours(F, gw, gh)) {
         L = L.map(([x, y]) => [x * r, y * r]);
         const a = area(L);
-        if (a > -2) continue; // bỏ lỗ và mảnh vụn < 2 mm²
+        if (a > -2 && !(hole && a > 2)) continue; // bỏ lỗ và mảnh vụn < 2 mm² (lỗ được cắt: vòng ngược chiều, giữ lại)
         L = simplifyClosed(smooth(L, 2), p.tol);
         if (L.length >= 3) loops.push(L);
       }
@@ -1189,6 +1218,7 @@ function stepX(A, B) {
 }
 async function planLayout(G, p) {
   p.band = p.label ? LABEL_BAND : 0; // dải chừa cho tên file ở cạnh dưới
+  S.holesOn = p.holes; // có cắt lỗ: tìm lỗ trong hình để xếp hình khác vào
   let Hc = Math.floor((p.maxH - p.band - 2 * p.margin + 2 * G.q) / G.pres), Wc = Math.floor((p.maxW - 2 * p.margin + 2 * G.q) / G.pres);
   // máy Tranh ưu tiên xếp ngang: xoay cả tờ 90° (xếp dọc trong khung xoay = xếp ngang trên tờ thật), fin() xoay ngược lại
   p.horiz = p.machine === 'tranh'; p.k0 = p.horiz ? 1 : 0;
@@ -1216,7 +1246,34 @@ function profOf(f, k) {
     }
     runs.push(R); if (R.length) right = x;
   }
-  return { k, w, h, runs, right };
+  return { k, w, h, runs, right, holes: S.holesOn ? holeRects(b, w, h) : null };
+}
+// chỗ trống bị hình bao kín (lỗ đã cắt): khung chữ nhật của từng lỗ, tính bằng ô lưới
+function holeRects(b, w, h) {
+  const N = w * h, seen = new Uint8Array(N), st = [], out = [];
+  for (let x = 0; x < w; x++) st.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) st.push(y * w, y * w + w - 1);
+  while (st.length) { const k = st.pop(); if (seen[k] || b[k]) continue; seen[k] = 1; const x = k % w; if (x > 0) st.push(k - 1); if (x < w - 1) st.push(k + 1); if (k >= w) st.push(k - w); if (k < N - w) st.push(k + w); }
+  for (let s = 0; s < N; s++) {
+    if (seen[s] || b[s]) continue;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0; st.push(s);
+    while (st.length) {
+      const k = st.pop(); if (seen[k] || b[k]) continue; seen[k] = 1; n++;
+      const x = k % w, y = (k - x) / w;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0) st.push(k - 1); if (x < w - 1) st.push(k + 1); if (k >= w) st.push(k - w); if (k < N - w) st.push(k + w);
+    }
+    if (n >= 16) out.push([x0, y0, x1, y1]);
+  }
+  return out.length ? out : null;
+}
+// hình P đặt ở (x, y) có chạm hình đã xếp không
+function fitsAt(cols, P, x, y) {
+  for (let i = 0; i < P.w; i++) {
+    const R = P.runs[i], C = cols[x + i];
+    for (let j = 0; j < R.length; j += 2) { const a = y + R[j], b = y + R[j + 1]; for (let m = 0; m < C.length; m += 2) if (C[m] <= b && C[m + 1] >= a) return false; }
+  }
+  return true;
 }
 // tìm chỗ trống đầu tiên từ con trỏ (x0, y0): cột trái nhất, rồi cao nhất — lấp đầy chiều dọc trước
 function findPos(cols, P, x0, y0, Hc, xmax) {
@@ -1255,9 +1312,18 @@ async function greedyCore(units, Hc, Wc, fill, ms, onTick) {
   // một lần xếp: order = thứ tự unit, rot[u] = -1 tự chọn, 0..3 một hướng, 4/5 cặp ngược đầu (0+180° / 90+270°); rule 0: trái nhất / 1: mép phải nhỏ nhất
   const allowed = (pr, r) => { const q = r < 0 ? pr : pr.filter(P => r >= 4 ? P.k % 2 === r - 4 : P.k === r); return q.length ? q : pr; };
   const pack = (order, rot, rule) => {
-    const newSheet = () => ({ cols: Array.from({ length: Wc }, () => []), cur: new Map(), items: [], wid: 0, hgt: 0 });
+    const newSheet = () => ({ cols: Array.from({ length: Wc }, () => []), cur: new Map(), items: [], wid: 0, hgt: 0, holes: [] });
+    // lỗ của hình đã xếp còn vừa thì xếp vào lỗ trước: chỗ đó vốn bỏ trống, không làm tờ dài thêm
+    const inHole = (sh, u) => {
+      for (const H of sh.holes) for (const P of allowed(units[u].prof, rot[u])) {
+        if (P.w > H[2] - H[0] + 1 || P.h > H[3] - H[1] + 1) continue;
+        for (let x = H[0]; x + P.w - 1 <= H[2]; x++) for (let y = H[1]; y + P.h - 1 <= H[3]; y++) if (fitsAt(sh.cols, P, x, y)) return { x, y, P };
+      }
+      return null;
+    };
     const place = (sh, u) => {
-      let best = null; const pr = units[u].prof;
+      let best = sh.holes.length ? inHole(sh, u) : null; const pr = units[u].prof;
+      if (best) { const { x, y, P } = best; for (let cx = 0; cx < P.w; cx++) { const R = P.runs[cx]; for (let j = 0; j < R.length; j += 2) sh.cols[x + cx].push(y + R[j], y + R[j + 1]); } sh.items.push({ u, k: P.k, x, y }); if (P.holes) for (const H of P.holes) sh.holes.push([H[0] + x, H[1] + y, H[2] + x, H[3] + y]); return true; }
       for (const P of allowed(pr, rot[u])) {
         const key = u * 4 + P.k, c = sh.cur.get(key) || { x: 0, y: 0 };
         const lim = !best ? Wc - P.w : rule ? Math.min(Wc - P.w, best.x + best.P.right - P.right) : Math.min(Wc - P.w, best.x);
@@ -1271,6 +1337,7 @@ async function greedyCore(units, Hc, Wc, fill, ms, onTick) {
       const { x, y, P } = best;
       for (let cx = 0; cx < P.w; cx++) { const R = P.runs[cx]; for (let j = 0; j < R.length; j += 2) sh.cols[x + cx].push(y + R[j], y + R[j + 1]); }
       sh.items.push({ u, k: P.k, x, y });
+      if (P.holes) for (const H of P.holes) sh.holes.push([H[0] + x, H[1] + y, H[2] + x, H[3] + y]);
       sh.wid = Math.max(sh.wid, x + P.right + 1); sh.hgt = Math.max(sh.hgt, y + P.h);
       return true;
     };
@@ -1882,9 +1949,32 @@ function cutPlan(sh, p) {
   const refine = order => { let r = route(order); for (let k = 0; k < 3; k++) { const r2 = route(twoOpt(r.order, r.entry, 150)); if (r2.travel < r.travel - 1e-6) r = r2; else break; } return r; };
   const sn = route(snake), best = [refine(nnC), refine(nnV), refine(snake)].reduce((u, v) => v.travel < u.travel ? v : u);
   // rắn bò cắt lần lượt, gọn mắt: chỉ đổi sang cách khác khi ngắn hơn rõ rệt (trên 5%)
-  sh.plan = best.travel < sn.travel * 0.95 ? best : sn;
+  sh.plan = innerFirst(best.travel < sn.travel * 0.95 ? best : sn, O);
   sh.plan.key = key;
   return sh.plan;
+}
+// vòng cắt nằm trong vòng khác (lỗ, hình xếp trong lỗ, nét cắt bên trong hình) phải cắt trước vòng bao nó,
+// để phần bên trong chưa bị rời ra khi dao đang cắt. Giữ nguyên thứ tự còn lại, tính lại quãng chạy không.
+function innerFirst(plan, O) {
+  const L = plan.loops, n = L.length;
+  if (n < 2) return plan;
+  const bb = L.map(P => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of P) { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } return b; });
+  const inside = (i, j) => { const A = bb[i], B = bb[j]; return A[0] >= B[0] && A[1] >= B[1] && A[2] <= B[2] && A[3] <= B[3] && (A[2] - A[0]) * (A[3] - A[1]) < (B[2] - B[0]) * (B[3] - B[1]) && inPoly(L[j], L[i][0][0], L[i][0][1]); };
+  const done = new Uint8Array(n), out = [];
+  let moved = false;
+  const emit = j => {
+    done[j] = 1;
+    for (let k = 0; k < n; k++) if (!done[k] && inside(k, j)) { if (k > j) moved = true; emit(k); }
+    out.push(j);
+  };
+  for (let j = 0; j < n; j++) if (!done[j]) emit(j);
+  if (!moved) return plan;
+  const dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
+  let cur = O, travel = 0;
+  const loops = out.map(i => L[i]);
+  for (const P of loops) { travel += dist(cur, P[0]); cur = P[0]; }
+  travel += dist(cur, O);
+  return { ...plan, loops, travel };
 }
 
 // nhánh dấu chữ L / chữ T → đoạn thẳng theo đường giữa nhánh
@@ -2332,7 +2422,7 @@ async function run(force, retried) {
   const files = S.files;
   let again = false;
   try {
-    const p = params(), gk = [p.off, p.shape, p.join, p.tol, p.gap, p.srcDpi, p.forceW, S.files.length, S.files[0].name].join('|');
+    const p = params(), gk = [p.off, p.shape, p.join, p.tol, p.gap, p.holes ? p.holeMin : 0, p.srcDpi, p.forceW, S.files.length, S.files[0].name].join('|');
     if (force || gk !== geoKey || !S.geo) { S.geo = await buildGeometry(p); geoKey = gk; }
     // máy bế HBC chỉ nhận file AI/PDF đã có đường cắt bao ngoài (dùng đúng đường đó); file phải để app tạo đường bo thì chỉ làm cho máy cắt Tranh
     const noOuter = p.machine !== 'tranh' ? S.files.filter(f => f.ai && !f.ai.outer) : [];
@@ -2388,7 +2478,7 @@ function overlapMm2(sh) {
     const [x0, y0] = [Math.max(0, Math.floor(it.bb[0])), Math.max(0, Math.floor(it.bb[1]))], w = Math.min(W, Math.ceil(it.bb[2])) - x0, h = Math.min(H, Math.ceil(it.bb[3])) - y0;
     if (w <= 0 || h <= 0 || !it.paths.length) continue;
     cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(x0, y0, w, h);
-    cx.beginPath(); for (const L of it.paths) { L.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.closePath(); } cx.fill();
+    cx.beginPath(); for (const L of it.paths) { L.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.closePath(); } cx.fill('evenodd'); // lỗ được cắt không tính là phần của hình
     const px = cx.getImageData(x0, y0, w, h).data;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] >= 200) { const q = (y0 + y) * W + x0 + x; if (used[q]) bad++; used[q] = 1; }
   }
