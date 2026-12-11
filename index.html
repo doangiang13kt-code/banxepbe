@@ -77,6 +77,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .tabs{display:flex;gap:6px;flex-wrap:wrap}
 .tabs button{padding:5px 10px;font-size:12px}
 .tabs button.on{border-color:var(--accent);color:var(--accent)}
+.drawbar{align-items:center}
+.drawbar span{font-size:12px;color:var(--muted)}
+#cv.drawing{cursor:crosshair;touch-action:none}
 .mat{background:var(--mat);border-radius:10px;padding:14px;overflow:auto;position:relative}
 .mat canvas{display:block;margin:0 auto;max-width:100%;height:auto;box-shadow:0 2px 12px rgba(0,0,0,.35)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
@@ -235,6 +238,13 @@ button:disabled{opacity:.5;cursor:not-allowed}
 <div class="stage">
   <div class="stats" id="stats"></div>
   <div class="tabs" id="tabs"></div>
+  <div class="tabs drawbar" id="drawBar">
+    <button type="button" id="drPts" title="Bấm từng điểm trên tờ; bấm lại điểm đầu để khép kín, bấm đúp hoặc Enter để kết thúc đường hở, Esc để huỷ">✎ Vẽ đường cắt: bấm điểm</button>
+    <button type="button" id="drFree" title="Giữ chuột kéo như bút vẽ; thả chuột gần điểm đầu thì thành vòng kín">✎ Vẽ tay</button>
+    <button type="button" id="drUndo">Xoá nét cuối</button>
+    <button type="button" id="drClear">Xoá hết nét vẽ</button>
+    <span id="drHint"></span>
+  </div>
   <div class="mat"><canvas id="cv" width="800" height="900"></canvas></div>
   <div class="legend"><span><i></i>Đường cắt</span><span><i style="background:none;border-top:2px dashed #3c5a78"></i>Dao chạy không (thứ tự cắt)</span><span><i class="o"></i>Dấu định vị máy bế (chấm hồng = gốc 0,0)</span><span id="demoNote"></span></div>
 </div>
@@ -1865,7 +1875,7 @@ function machineXY(sh, p) {
 //  2) tem gần nhất kế tiếp, rồi gỡ chỗ đường đi chéo nhau (2-opt) trong thời gian giới hạn
 // Mỗi vòng cắt bắt đầu ở đỉnh gần dao nhất. Kết quả lưu sẵn trên tờ cho tới khi đổi gốc/máy.
 function cutPlan(sh, p) {
-  const key = p.machine + p.origin + p.dotE;
+  const key = p.machine + p.origin + p.dotE + '|' + (sh.extraVer || 0);
   if (sh.plan && sh.plan.key === key) return sh.plan;
   const O = [p.origin[1] === 'r' ? sh.W - p.dotE : p.dotE, p.origin[0] === 'b' ? sh.H - p.dotE : p.dotE];
   const items = sh.items.filter(it => it.paths.length), n = items.length;
@@ -1880,13 +1890,14 @@ function cutPlan(sh, p) {
       if (Math.abs(S2[S2.length - 1][0][ax] - cur[ax]) < Math.abs(S2[0][0][ax] - cur[ax])) S2.reverse();
       for (const s of S2) {
         const seg = dist(cur, s[1]) < dist(cur, s[0]) ? [s[1], s[0]] : s;
-        travel += dist(cur, seg[0]); cut += dist(seg[0], seg[1]); pts += 2; loops.push(seg); cur = seg[1];
+        seg.open = true; travel += dist(cur, seg[0]); cut += dist(seg[0], seg[1]); pts += 2; loops.push(seg); cur = seg[1];
       }
     };
     const hzFirst = p.machine === 'tranh';
     go(hzFirst ? sh.grid.h : sh.grid.v, hzFirst); go(hzFirst ? sh.grid.v : sh.grid.h, !hzFirst);
     travel += dist(cur, O);
-    sh.plan = { loops, travel, cut, pts, open: true, key };
+    sh.plan = withExtra({ loops, travel, cut, pts, open: true }, sh, O);
+    sh.plan.key = key;
     return sh.plan;
   }
   // 1) rắn bò
@@ -1949,7 +1960,7 @@ function cutPlan(sh, p) {
   const refine = order => { let r = route(order); for (let k = 0; k < 3; k++) { const r2 = route(twoOpt(r.order, r.entry, 150)); if (r2.travel < r.travel - 1e-6) r = r2; else break; } return r; };
   const sn = route(snake), best = [refine(nnC), refine(nnV), refine(snake)].reduce((u, v) => v.travel < u.travel ? v : u);
   // rắn bò cắt lần lượt, gọn mắt: chỉ đổi sang cách khác khi ngắn hơn rõ rệt (trên 5%)
-  sh.plan = innerFirst(best.travel < sn.travel * 0.95 ? best : sn, O);
+  sh.plan = innerFirst(withExtra(best.travel < sn.travel * 0.95 ? best : sn, sh, O), O);
   sh.plan.key = key;
   return sh.plan;
 }
@@ -1959,7 +1970,7 @@ function innerFirst(plan, O) {
   const L = plan.loops, n = L.length;
   if (n < 2) return plan;
   const bb = L.map(P => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of P) { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } return b; });
-  const inside = (i, j) => { const A = bb[i], B = bb[j]; return A[0] >= B[0] && A[1] >= B[1] && A[2] <= B[2] && A[3] <= B[3] && (A[2] - A[0]) * (A[3] - A[1]) < (B[2] - B[0]) * (B[3] - B[1]) && inPoly(L[j], L[i][0][0], L[i][0][1]); };
+  const inside = (i, j) => { const A = bb[i], B = bb[j]; return !L[j].open && A[0] >= B[0] && A[1] >= B[1] && A[2] <= B[2] && A[3] <= B[3] && (A[2] - A[0]) * (A[3] - A[1]) < (B[2] - B[0]) * (B[3] - B[1]) && inPoly(L[j], L[i][0][0], L[i][0][1]); };
   const done = new Uint8Array(n), out = [];
   let moved = false;
   const emit = j => {
@@ -1972,7 +1983,7 @@ function innerFirst(plan, O) {
   const dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
   let cur = O, travel = 0;
   const loops = out.map(i => L[i]);
-  for (const P of loops) { travel += dist(cur, P[0]); cur = P[0]; }
+  for (const P of loops) { travel += dist(cur, P[0]); cur = loopEnd(P); }
   travel += dist(cur, O);
   return { ...plan, loops, travel };
 }
@@ -1992,9 +2003,9 @@ function buildPLT(sh, p) {
   }
   out.push('SP1;');
   for (const L of plan.loops) {
-    const path = plan.open ? L.slice() : L.concat([L[0]]);
-    // cắt chồng: chạy tiếp một đoạn qua điểm đầu (đường thẳng chia vạch thì không)
-    let need = plan.open ? 0 : p.overcut;
+    const path = L.open ? L.slice() : L.concat([L[0]]);
+    // cắt chồng: chạy tiếp một đoạn qua điểm đầu (đường thẳng chia vạch và đường hở vẽ tay thì không)
+    let need = L.open ? 0 : p.overcut;
     for (let i = 1; i < L.length && need > 1e-6; i++) {
       const a = path[path.length - 1], b = L[i], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (d <= need) { path.push(b); need -= d; } else { const t = need / d; path.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); need = 0; }
@@ -2042,13 +2053,13 @@ function buildHBC(sh, p) {
   const mf = sh.mf || [sh.cut[0] - PLUGIN.F, sh.cut[1] - PLUGIN.F, sh.cut[2] + PLUGIN.F, sh.cut[3] + PLUGIN.F];
   const fx1 = mf[2], fy1 = mf[3], fl = mf[3] - mf[1], fw = mf[2] - mf[0]; // gốc góc dưới phải khung dấu; dài (theo X máy) × rộng khung
   const n = hbcSegs(fl, p), seg = fl / n, u = v => Math.round(v * 40); // cùng cách chia với chữ T trên tờ in
-  const loops = plan.loops.map(L => L.map(([x, y]) => [fy1 - y, fx1 - x])); // toạ độ máy, mm
+  const loops = plan.loops.map(L => { const M = L.map(([x, y]) => [fy1 - y, fx1 - x]); M.open = L.open; return M; }); // toạ độ máy, mm
   let out = 'CR;', pts = 0;
   for (let k = 0; k < n; k++) {
     const a = k * seg, b = (k + 1) * seg;
     if (k) out += HBC_PAD;
     out += 'TB25;' + u(seg) + ',' + u(fw) + ';CT1;' + HBC_PAD + 'IN;IN;IN;PA;';
-    for (const L of loops) for (const pl of plan.open ? clipOpen(L, a, b) : clipRing(L, a, b)) {
+    for (const L of loops) for (const pl of L.open ? clipOpen(L, a, b) : clipRing(L, a, b)) {
       const q = pl.map(([X, Y]) => [u(X - a), u(Y)]);
       out += 'PU' + q[0][0] + ',' + q[0][1] + ';';
       for (let i = 0; i < q.length; i++) out += 'PD' + q[i][0] + ',' + q[i][1] + ';';
@@ -2078,7 +2089,7 @@ function buildDXF(sh, p, corel) {
   for (const [x, y] of dots) o.push('0', 'CIRCLE', '8', 'DINH_VI', '10', f(x), '20', f(y), '30', '0.0', '40', f(R));
   for (const [[x0, y0], [x1, y1]] of segs) o.push('0', 'LINE', '8', 'DINH_VI', '10', f(x0), '20', f(y0), '30', '0.0', '11', f(x1), '21', f(y1), '31', '0.0');
   for (const L of plan.loops) {
-    o.push('0', 'POLYLINE', '8', 'CUT', '66', '1', '10', '0.0', '20', '0.0', '30', '0.0', '70', plan.open ? '0' : '1');
+    o.push('0', 'POLYLINE', '8', 'CUT', '66', '1', '10', '0.0', '20', '0.0', '30', '0.0', '70', L.open ? '0' : '1');
     for (const [x, y] of L) { const [X, Y] = tr(x, y); o.push('0', 'VERTEX', '8', 'CUT', '10', f(X), '20', f(Y), '30', '0.0'); }
     o.push('0', 'SEQEND', '8', 'CUT');
   }
@@ -2371,15 +2382,24 @@ function draw() {
   ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.strokeStyle = '#e0157a'; ctx.lineWidth = Math.max(0.25, 1.2 / k); ctx.lineJoin = 'round';
   ctx.beginPath();
-  if (sh.grid) for (const L of cutPlan(sh, p).loops) { ctx.moveTo(L[0][0], L[0][1]); ctx.lineTo(L[1][0], L[1][1]); }
+  if (sh.grid) for (const L of cutPlan(sh, p).loops) { if (L.extra) continue; ctx.moveTo(L[0][0], L[0][1]); ctx.lineTo(L[1][0], L[1][1]); }
   else for (const it of sh.items) for (const L of it.paths) { ctx.moveTo(L[0][0], L[0][1]); for (let i = 1; i < L.length; i++) ctx.lineTo(L[i][0], L[i][1]); ctx.closePath(); }
   ctx.stroke();
+  // đường cắt vẽ thêm bằng tay (cùng màu đường cắt, nét dày hơn chút) và nét đang vẽ dở (xanh)
+  ctx.save(); ctx.lineWidth = Math.max(0.35, 1.8 / k); ctx.lineCap = 'round';
+  const path = (P, closed) => { ctx.beginPath(); P.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); if (closed) ctx.closePath(); ctx.stroke(); };
+  for (const e of sh.extra || []) path(e.pts, e.closed);
+  if (DR.cur && DR.cur.length) {
+    ctx.strokeStyle = '#1a73e8'; path(DR.hover && DR.mode === 'pts' ? DR.cur.concat([DR.hover]) : DR.cur, false);
+    ctx.fillStyle = '#1a73e8'; ctx.beginPath(); ctx.arc(DR.cur[0][0], DR.cur[0][1], 3 / k, 0, 7); ctx.fill();
+  }
+  ctx.restore();
   // dấu gốc
   const ox = p.origin[1] === 'r' ? sh.W - p.dotE : p.dotE, oy = p.origin[0] === 'b' ? sh.H - p.dotE : p.dotE;
   // đường dao chạy không giữa các vòng cắt (nét đứt), theo đúng thứ tự cắt
   ctx.save(); ctx.strokeStyle = 'rgba(40,60,90,.55)'; ctx.lineWidth = Math.max(0.2, 1 / k); ctx.setLineDash([4 / k, 3 / k]);
   ctx.beginPath(); ctx.moveTo(ox, oy);
-  for (const L of cutPlan(sh, p).loops) ctx.lineTo(L[0][0], L[0][1]);
+  for (const L of cutPlan(sh, p).loops) { ctx.lineTo(L[0][0], L[0][1]); const E = loopEnd(L); ctx.moveTo(E[0], E[1]); }
   ctx.lineTo(ox, oy); ctx.stroke(); ctx.restore();
   ctx.fillStyle = '#000';
   for (const [a, b, c, d] of sh.marks) ctx.fillRect(a, b, Math.max(c - a, 1.5 / k), Math.max(d - b, 1.5 / k));
@@ -2387,6 +2407,87 @@ function draw() {
   if (sh.tri) { ctx.beginPath(); sh.tri.forEach(([tx, ty], i) => i ? ctx.lineTo(tx, ty) : ctx.moveTo(tx, ty)); ctx.closePath(); ctx.fill(); }
   if (sh.labelY && sh.name) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); labelFont(ctx, sh, k); ctx.fillText(labelOf(sh), sh.W * k / 2, sh.labelY * k); ctx.restore(); }
   ctx.beginPath(); ctx.arc(ox, oy, 6 / k, 0, 7); ctx.fillStyle = '#e0157a'; ctx.fill();
+}
+/* ---------- vẽ thêm đường cắt tự do lên tờ đã xếp ---------- */
+// nét vẽ lưu trên tờ (sh.extra, toạ độ tờ mm); xếp lại thì tờ mới không còn nét vẽ
+const DR = { mode: null, cur: null, hover: null, down: false };
+function drHint() {
+  $('drPts').classList.toggle('on', DR.mode === 'pts'); $('drFree').classList.toggle('on', DR.mode === 'free');
+  $('cv').classList.toggle('drawing', !!DR.mode);
+  const sh = S.plan && S.plan.sheets[S.sheet], n = sh && sh.extra ? sh.extra.length : 0;
+  $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm từng điểm · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Esc = huỷ. '
+    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · thả gần điểm đầu = khép kín. ' : '') + (n ? n + ' nét vẽ trên tờ này (xếp lại sẽ mất).' : '');
+}
+function drSheetChanged() { const sh = S.plan && S.plan.sheets[S.sheet]; if (sh) { sh.extraVer = (sh.extraVer || 0) + 1; sh.plan = null; } renderStats(); draw(); drHint(); }
+function drMm(e) {
+  const sh = S.plan && S.plan.sheets[S.sheet], cv = $('cv'), r = cv.getBoundingClientRect();
+  return [Math.min(sh.W, Math.max(0, (e.clientX - r.left) / r.width * sh.W)), Math.min(sh.H, Math.max(0, (e.clientY - r.top) / r.height * sh.H))];
+}
+const drPx = () => { const sh = S.plan.sheets[S.sheet]; return sh.W / $('cv').getBoundingClientRect().width; }; // mm trên 1 điểm ảnh màn hình
+function drFinish(closed) {
+  const sh = S.plan && S.plan.sheets[S.sheet]; let P = DR.cur; DR.cur = null; DR.hover = null;
+  if (sh && P && P.length > 1) {
+    const tol = Math.max(0.05, params().tol);
+    if (DR.mode === 'free') { // làm mượt nét tay, bớt điểm
+      for (let it = 0; it < 2; it++) P = P.map((q, i) => i === 0 || i === P.length - 1 ? q : [(P[i - 1][0] + 2 * q[0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * q[1] + P[i + 1][1]) / 4]);
+      P = closed ? simplifyClosed(P, tol) : dpOpen(P, tol);
+    }
+    if (P.length > (closed ? 2 : 1)) (sh.extra || (sh.extra = [])).push({ pts: P, closed });
+  }
+  drSheetChanged();
+}
+$('drPts').onclick = () => { DR.mode = DR.mode === 'pts' ? null : 'pts'; DR.cur = null; drHint(); draw(); };
+$('drFree').onclick = () => { DR.mode = DR.mode === 'free' ? null : 'free'; DR.cur = null; drHint(); draw(); };
+$('drUndo').onclick = () => { const sh = S.plan && S.plan.sheets[S.sheet]; if (DR.cur) { DR.cur = null; draw(); return; } if (sh && sh.extra && sh.extra.length) { sh.extra.pop(); drSheetChanged(); } };
+$('drClear').onclick = () => { const sh = S.plan && S.plan.sheets[S.sheet]; DR.cur = null; if (sh && sh.extra && sh.extra.length && confirm('Xoá hết ' + sh.extra.length + ' nét vẽ trên tờ này?')) { sh.extra = []; drSheetChanged(); } else draw(); };
+$('cv').addEventListener('pointerdown', e => {
+  if (!DR.mode || !S.plan || e.button !== 0) return;
+  e.preventDefault(); const q = drMm(e);
+  if (DR.mode === 'free') { DR.down = true; DR.cur = [q]; $('cv').setPointerCapture(e.pointerId); return; }
+  if (DR.cur && DR.cur.length > 2 && Math.hypot(q[0] - DR.cur[0][0], q[1] - DR.cur[0][1]) < 8 * drPx()) { drFinish(true); return; } // bấm lại điểm đầu: khép kín
+  if (DR.cur && e.detail > 1) { drFinish(false); return; } // bấm đúp: kết thúc đường hở
+  (DR.cur || (DR.cur = [])).push(q); draw();
+});
+$('cv').addEventListener('pointermove', e => {
+  if (!DR.mode || !S.plan) return;
+  const q = drMm(e);
+  if (DR.mode === 'free') { if (DR.down) { const l = DR.cur[DR.cur.length - 1]; if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1.5 * drPx()) { DR.cur.push(q); draw(); } } return; }
+  if (DR.cur) { DR.hover = q; draw(); }
+});
+$('cv').addEventListener('pointerup', e => {
+  if (DR.mode !== 'free' || !DR.down) return;
+  DR.down = false; const P = DR.cur, q = P[P.length - 1];
+  drFinish(P.length > 3 && Math.hypot(q[0] - P[0][0], q[1] - P[0][1]) < 12 * drPx());
+});
+document.addEventListener('keydown', e => {
+  if (!DR.mode || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.key === 'Escape') { DR.cur = null; DR.hover = null; draw(); }
+  else if (e.key === 'Enter' && DR.cur) drFinish(false);
+  else if (e.key === 'Backspace' && DR.cur) { e.preventDefault(); DR.cur.pop(); if (!DR.cur.length) DR.cur = null; draw(); }
+});
+// điểm dao rời vòng cắt: vòng kín về lại điểm đầu, đường hở dừng ở điểm cuối
+const loopEnd = L => (L.open ? L[L.length - 1] : L[0]);
+// ghép nét vẽ tay vào cuối thứ tự cắt: lần lượt nét gần dao nhất, vào ở đầu/đỉnh gần nhất
+function withExtra(plan, sh, O) {
+  const ex = (sh.extra || []).filter(e => e.pts.length > 1);
+  if (!ex.length) return plan;
+  const dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
+  const last = plan.loops[plan.loops.length - 1];
+  let cur = last ? loopEnd(last) : O, travel = plan.travel - dist(cur, O), cut = plan.cut, pts = plan.pts;
+  const rest = ex.slice(), add = [];
+  while (rest.length) {
+    let bi = 0, bj = 0, bd = Infinity;
+    rest.forEach((e, i) => { const P = e.pts; (e.closed ? P.map((_, j) => j) : [0, P.length - 1]).forEach(j => { const d = dist(cur, P[j]); if (d < bd) { bd = d; bi = i; bj = j; } }); });
+    const e = rest.splice(bi, 1)[0];
+    const L = e.closed ? e.pts.slice(bj).concat(e.pts.slice(0, bj)) : (bj ? e.pts.slice().reverse() : e.pts.slice());
+    L.open = !e.closed; L.extra = true;
+    travel += bd;
+    for (let k = 1; k < L.length; k++) cut += dist(L[k - 1], L[k]);
+    if (e.closed) cut += dist(L[L.length - 1], L[0]);
+    pts += L.length + (e.closed ? 1 : 0); add.push(L); cur = loopEnd(L);
+  }
+  travel += dist(cur, O);
+  return { ...plan, loops: plan.loops.concat(add), travel, cut, pts };
 }
 function renderStats() {
   const pl = S.plan, st = $('stats'), tb = $('tabs');
@@ -2404,8 +2505,9 @@ function renderStats() {
   add('Chạy không', (plt.travel / 1000).toFixed(2) + ' m');
   if (pl.sheets.length > 1) pl.sheets.forEach((s, i) => {
     const b = document.createElement('button'); b.textContent = 'Tờ ' + (i + 1) + ' · ' + s.items.length + ' tem'; if (i === S.sheet) b.className = 'on';
-    b.onclick = () => { S.sheet = i; renderStats(); draw(); }; tb.appendChild(b);
+    b.onclick = () => { S.sheet = i; DR.cur = null; renderStats(); draw(); }; tb.appendChild(b);
   });
+  drHint();
 }
 
 /* ---------- điều phối ---------- */
