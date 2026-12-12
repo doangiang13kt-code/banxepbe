@@ -85,6 +85,19 @@ button:disabled{opacity:.5;cursor:not-allowed}
 #cv.drawing{cursor:crosshair;touch-action:none}
 #cv.pan{cursor:grab}
 #cv.panning{cursor:grabbing}
+#cv.hit{cursor:move}
+.drawbar button,.propbar button{padding:5px 9px;font-size:12px}
+.drawbar{gap:6px}
+#drHint b{font-weight:600}
+.propbar{align-items:center;font-size:12px;gap:8px 12px;min-height:34px}
+.propbar[hidden],.propbar [hidden]{display:none}
+.propbar span.grp{display:inline-flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.propbar label{display:inline-flex;gap:5px;font-size:12px}
+.propbar input[type=number]{width:66px;padding:4px 6px;font-size:12px}
+.propbar select{min-width:0;max-width:170px;padding:4px 6px;font-size:12px}
+.propbar input[type=color]{width:34px;height:27px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--field)}
+.propbar textarea{font:inherit;font-size:13px;width:190px;height:46px;min-height:30px;padding:4px 7px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--fg);resize:both}
+.propbar textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .drawbar .zoom{display:inline-flex;gap:4px;align-items:center;margin-left:auto}
 .drawbar .zoom b{min-width:48px;text-align:center;font-family:var(--f-mono);font-size:12px;font-variant-numeric:tabular-nums}
 .mat{background:var(--mat);border-radius:10px;padding:14px;overflow:auto;position:relative}
@@ -246,15 +259,53 @@ button:disabled{opacity:.5;cursor:not-allowed}
   <div class="stats" id="stats"></div>
   <div class="tabs" id="tabs"></div>
   <div class="tabs drawbar" id="drawBar">
-    <button type="button" id="drPts" title="Như Pen Tool: bấm = góc nhọn, bấm rồi giữ chuột kéo = đường cong; bấm lại điểm đầu để khép kín, bấm đúp hoặc Enter để kết thúc đường hở, Esc để huỷ">✎ Vẽ đường cắt: bấm điểm / kéo cong</button>
+    <button type="button" id="drSel" title="Bấm vào hình hoặc chữ đã thêm để chọn: kéo để dời, kéo ô vuông ở góc/cạnh để đổi cỡ, Delete để xoá">↖ Chọn / sửa</button>
+    <button type="button" id="drPts" title="Như Pen Tool: bấm = góc nhọn, bấm rồi giữ chuột kéo = đường cong; bấm lại điểm đầu để khép kín, bấm đúp hoặc Enter để kết thúc đường hở, Esc để huỷ">✎ Bấm điểm / kéo cong</button>
     <button type="button" id="drFree" title="Giữ chuột kéo như bút vẽ; thả chuột gần điểm đầu thì thành vòng kín">✎ Vẽ tay</button>
-    <button type="button" id="drUndo">Xoá nét cuối</button>
-    <button type="button" id="drClear">Xoá hết nét vẽ</button>
+    <button type="button" id="drStar" title="Giữ chuột kéo để vẽ ngôi sao; chỉnh số cánh, độ nhọn ở hàng dưới">☆ Ngôi sao</button>
+    <button type="button" id="drRect" title="Giữ chuột kéo để vẽ; giữ Shift = hình vuông">▭ Chữ nhật</button>
+    <button type="button" id="drEll" title="Giữ chuột kéo để vẽ; giữ Shift = hình tròn">◯ Elip</button>
+    <button type="button" id="drText" title="Bấm lên tờ để đặt chữ; chữ được in cùng file TIF, không phải đường cắt">T Thêm chữ</button>
+    <button type="button" id="drBord" title="Thêm viền màu in quanh từng hình; màu hút từ chính hình đó">◍ Viền màu</button>
+    <button type="button" id="drUndo" title="Xoá nét vẽ hoặc chữ thêm sau cùng">Xoá cái cuối</button>
+    <button type="button" id="drClear" title="Xoá mọi nét vẽ và chữ đã thêm trên tờ này">Xoá hết</button>
     <div class="zoom">
       <button type="button" id="zOut" title="Thu nhỏ" aria-label="Thu nhỏ">−</button><b id="zPct">100%</b><button type="button" id="zIn" title="Phóng to" aria-label="Phóng to">+</button>
       <button type="button" id="zFit" title="Về vừa khung">Vừa khung</button>
     </div>
     <span id="drHint"></span>
+  </div>
+  <div class="tabs propbar" id="propBar" hidden>
+    <span class="grp" id="pBox">
+      <label>Rộng (mm)<input type="number" id="pW" min="1" step="1"></label>
+      <label>Cao (mm)<input type="number" id="pH" min="1" step="1"></label>
+    </span>
+    <span class="grp" id="pStar">
+      <label>Số cánh<input type="number" id="pN" value="5" min="3" max="60" step="1"></label>
+      <label title="Càng lớn cánh sao càng nhọn">Độ nhọn (%)<input type="number" id="pSharp" value="60" min="5" max="90" step="5"></label>
+    </span>
+    <span class="grp" id="pBord">
+      <label>Hình<select id="bFile"></select></label>
+      <label title="0 = không có viền">Viền (mm)<input type="number" id="bW" value="0" min="0" max="30" step="0.5"></label>
+      <label>Màu<input type="color" id="bColor" value="#ffffff"></label>
+      <button type="button" id="bPick" title="Bấm nút này rồi bấm vào chỗ có màu muốn lấy trên hình">Hút màu</button>
+      <button type="button" id="bAuto" title="Lấy màu chiếm nhiều nhất trong từng hình (không tính trắng và đen)">Tự lấy màu chính</button>
+      <button type="button" id="bOff">Bỏ viền</button>
+    </span>
+    <span class="grp" id="pRect"><label>Bo góc (mm)<input type="number" id="pR" value="0" min="0" step="1"></label></span>
+    <span class="grp" id="pText">
+      <textarea id="tText" rows="1" aria-label="Nội dung chữ" placeholder="Nội dung chữ (Enter = xuống dòng)"></textarea>
+      <label>Phông<select id="tFont"></select></label>
+      <button type="button" id="tLocal" title="Lấy danh sách phông đã cài trên máy này" hidden>Phông trong máy…</button>
+      <label title="Chiều cao chữ in hoa">Cao chữ (mm)<input type="number" id="tSize" value="10" min="1" max="1000" step="1"></label>
+      <label><input type="checkbox" id="tBold" checked>Đậm</label>
+      <label><input type="checkbox" id="tItal">Nghiêng</label>
+      <label>Màu<input type="color" id="tColor" value="#000000"></label>
+      <label>Xoay (°)<input type="number" id="tAng" value="0" min="-360" max="360" step="15"></label>
+      <label title="Tô kênh Spot1 dưới chữ như hình in. Bỏ tick: chữ chỉ in màu, không có Spot1"><input type="checkbox" id="tSpot" checked>Có kênh Spot1</label>
+    </span>
+    <button type="button" id="pDup">Nhân đôi</button>
+    <button type="button" id="pDel">Xoá</button>
   </div>
   <div class="mat"><canvas id="cv" width="800" height="900"></canvas></div>
   <div class="legend"><span><i></i>Đường cắt</span><span><i style="background:none;border-top:2px dashed #3c5a78"></i>Dao chạy không (thứ tự cắt)</span><span><i class="o"></i>Dấu định vị máy bế (chấm hồng = gốc 0,0)</span><span id="demoNote"></span></div>
@@ -301,8 +352,8 @@ function showFiles() {
   box.textContent = S.files.length ? '' : 'Không có file PNG trong thư mục';
   const mm = v => +v.toFixed(1), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   S.files.forEach((f, i) => {
-    const w = f.w || f.pw / (f.dpi || p.srcDpi) * 25.4, h = f.h || w * f.ph / f.pw, eff = f.ai ? Math.round(f.ai.imgDpi * f.ai.wmm / w) || 1e9 : Math.round(f.pw / (w / 25.4)), row = el('div', 'frow'), ctl = el('div', 'fctl');
-    row.append(el('div', 'fname', f.name + (f.kt ? '  [' + (f.kt.dir === 'DOC' ? 'dọc ' : 'ngang ') + f.kt.mm / 10 + ' cm]' : '') + (f.hasSpot ? '  [Spot1 có sẵn]' : '') + (f.ai ? '  [đường cắt có sẵn: ' + f.ai.how + ', ' + f.ai.loops.length + ' nét]' : '')));
+    const w = f.iw || f.pw / (f.dpi || p.srcDpi) * 25.4, h = f.ih || w * f.ph / f.pw, eff = f.ai ? Math.round(f.ai.imgDpi * f.ai.wmm / w) || 1e9 : Math.round(f.pw / (w / 25.4)), row = el('div', 'frow'), ctl = el('div', 'fctl');
+    row.append(el('div', 'fname', f.name + (f.kt ? '  [' + (f.kt.dir === 'DOC' ? 'dọc ' : 'ngang ') + f.kt.mm / 10 + ' cm]' : '') + (f.hasSpot ? '  [Spot1 có sẵn]' : '') + (f.bord && f.bord.w && !f.ai ? '  [viền ' + f.bord.w + ' mm]' : '') + (f.ai ? '  [đường cắt có sẵn: ' + f.ai.how + ', ' + f.ai.loops.length + ' nét]' : '')));
     const inp = (k, v, tip) => { const e = el('input'); e.type = 'number'; e.min = 1; e.step = k === 'qty' ? 1 : 0.1; e.value = v; e.title = tip; e.dataset.i = i; e.dataset.k = k; return e; };
     ctl.append('SL', inp('qty', f.qty || 1, 'Số bản của file này trong mỗi lượt'), setCount(p) > 1 ? '× ' + setCount(p) + ' lượt = ' + fileQty(f, p) : '', ' ', inp('w', mm(w), 'Rộng (mm), cao tự theo tỉ lệ hình'), '×', inp('h', mm(h), 'Cao (mm), rộng tự theo tỉ lệ hình'), 'mm');
     if (f.ovW) { const b = el('button', '', '↺'); b.type = 'button'; b.title = 'Về kích thước gốc'; b.dataset.i = i; ctl.append(b); }
@@ -816,7 +867,7 @@ async function aiRender(f, ppm) {
   return bmp;
 }
 // DPI thật của ảnh ở cỡ in (file AI/PDF toàn vector: coi như 300, vì vẽ ở DPI nào cũng nét)
-const fileDpi = f => f.ai ? (f.ai.imgDpi ? f.ai.imgDpi * f.ai.wmm / f.w : 300) : f.pw / (f.w / 25.4);
+const fileDpi = f => f.ai ? (f.ai.imgDpi ? f.ai.imgDpi * f.ai.wmm / f.w : 300) : f.pw / ((f.iw || f.w) / 25.4);
 // DPI xuất của 1 tờ: không thấp hơn DPI đặt; ảnh nét hơn thì theo ảnh nét nhất (tối đa 720), giới hạn cỡ ảnh để không thiếu bộ nhớ
 function outDpi(sh, p) {
   if (!p.keepRes) return p.dpi;
@@ -1000,7 +1051,8 @@ function params() {
     markSeg: Math.max(100, n('markSeg') * 10), markLen: Math.max(3, n('markLen')), markTh: Math.max(0.1, n('markTh')),
     machine: $('machine').value, dotD: Math.max(1, n('dotD')), hbcSeg: n('hbcSeg') || 600,
     dpi: n('dpi') || 200, keepRes: $('keepRes').checked, alpha: $('alpha').checked, comp: $('comp').value,
-    label: $('label').checked, spot: $('spot').checked, lightMin: $('spotMode').value === 'vung' && $('lightOn').checked ? Math.min(255, Math.max(0, n('lightMin'))) : 256, // 256 = không có vùng nhạt → tô đều spotShrink: Math.max(0, n('spotShrink')),
+    label: $('label').checked, spot: $('spot').checked, lightMin: $('spotMode').value === 'vung' && $('lightOn').checked ? Math.min(255, Math.max(0, n('lightMin'))) : 256, // 256 = không có vùng nhạt → tô đều
+    spotShrink: Math.max(0, n('spotShrink')),
     spotVal: (h => /^[0-9a-f]{6}$/i.test(h) ? Math.round(0.299 * parseInt(h.slice(0, 2), 16) + 0.587 * parseInt(h.slice(2, 4), 16) + 0.114 * parseInt(h.slice(4), 16)) : 77)($('spotHex').value.trim().replace('#', ''))
   };
   p.dotE = 0;
@@ -1031,7 +1083,40 @@ function remember(f, key, g) {
   if (!f.file) return;
   if (!GEO.has(f.file)) GEO.set(f.file, new Map());
   const m = GEO.get(f.file); if (m.size > 6) m.clear();
-  m.set(key, { thumb: f.thumb, loops: g.loops, occ: g.occ, outer: f.ai ? f.ai.outer : null });
+  m.set(key, { thumb: f.thumb, bd: f.bd, loops: g.loops, occ: g.occ, outer: f.ai ? f.ai.outer : null });
+}
+/* ---------- viền màu quanh hình: f.bord = { w (mm), c (màu chọn), auto (tự lấy màu chính của hình) } ---------- */
+function borderPath(px, W, H, r, b) { // trả về nét viền (mm, toạ độ ô của file)
+  const N = W * H, d = new Float64Array(N), F = new Float32Array(N), path = new Path2D();
+  for (let k = 0; k < N; k++) d[k] = px[k * 4 + 3] >= ALPHA_MIN ? 0 : 1e20;
+  edt(d, W, H);
+  for (let k = 0; k < N; k++) F[k] = (Math.sqrt(d[k]) - 0.5) * r - b;
+  for (let L of contours(F, W, H)) {
+    L = simplifyClosed(smooth(L, 3).map(([x, y]) => [(x + 0.5) * r, (y + 0.5) * r]), 0.03);
+    if (L.length < 3) continue;
+    L.forEach(([x, y], i) => i ? path.lineTo(x, y) : path.moveTo(x, y)); path.closePath();
+  }
+  return path;
+}
+function mainColor(f) { // màu chiếm nhiều nhất trong hình; bỏ qua trắng, đen, xám nếu còn màu khác đáng kể
+  if (f.mainC || !f.thumb) return f.mainC || '#000000';
+  const k = Math.min(1, 160 / Math.max(f.thumb.width, f.thumb.height)), w = Math.max(1, Math.round(f.thumb.width * k)), h = Math.max(1, Math.round(f.thumb.height * k));
+  const x = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true }); x.drawImage(f.thumb, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, B = new Map(); let all = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 250) continue; all++;
+    const key = (d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4; let c = B.get(key); if (!c) B.set(key, c = [0, 0, 0, 0]);
+    c[0]++; c[1] += d[i]; c[2] += d[i + 1]; c[3] += d[i + 2];
+  }
+  const L = [...B.values()].sort((a, b) => b[0] - a[0]), vivid = L.find(c => Math.max(c[1], c[2], c[3]) - Math.min(c[1], c[2], c[3]) > 40 * c[0] && c[0] > all * 0.03), c = vivid || L[0];
+  return f.mainC = c ? hexOf(c[1] / c[0], c[2] / c[0], c[3] / c[0]) : '#000000';
+}
+const hexOf = (...c) => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+const bordColor = f => f.bord && !f.bord.auto && f.bord.c || mainColor(f);
+// tô viền rồi vẽ ảnh lên trên (ctx đã đặt theo ô của file, mm)
+function paintArt(ctx, f, P) {
+  if (f.bd) { ctx.fillStyle = bordColor(f); ctx.fill(f.bd, 'evenodd'); }
+  ctx.drawImage(f.thumb, P + f.ib, P + f.ib, f.iw, f.ih);
 }
 async function buildGeometry(p) {
   // kích thước thật (mm) của từng file
@@ -1044,6 +1129,7 @@ async function buildGeometry(p) {
     } else if (f.piece) { if (f.ktK) { f.w *= f.ktK; f.h *= f.ktK; } }
     else if (p.forceW > 0) { f.h = f.h * p.forceW / f.w; f.w = p.forceW; }
   }
+  for (const f of S.files) { f.iw = f.w; f.ih = f.h; f.ib = f.ai ? 0 : (f.bord && f.bord.w) || 0; f.w += 2 * f.ib; f.h += 2 * f.ib; }
   const w = Math.max(...S.files.map(f => f.w)), h = Math.max(...S.files.map(f => f.h));
   const q = p.gap / 2 + 1 + p.join / 2, P = Math.max(p.off, 0) + q; // ô rộng thêm để phép nối khe không chạm mép lưới
   let r = 0.25; while (((w + 2 * P) / r) * ((h + 2 * P) / r) > 4e6) r *= 1.25;
@@ -1052,8 +1138,8 @@ async function buildGeometry(p) {
   // mỗi file có ô riêng theo đúng kích thước của nó; file nào chưa có sẵn kết quả thì giải mã ảnh song song ngay từ đầu
   const jobs = S.files.map(f => {
     const gwc = Math.ceil((f.w + 2 * P) / pres), ghc = Math.ceil((f.h + 2 * P) / pres), gw = gwc * fk, gh = ghc * fk;
-    const bw = Math.max(1, Math.round(f.w / r)), bh = Math.max(1, Math.round(f.h / r));
-    const key = [f.piece || 0, bw, bh, gw, gh, P, r, p.off, p.gap, p.join, p.shape, p.tol, ALPHA_MIN, p.holes ? p.holeMin : 0].join();
+    const bw = Math.max(1, Math.round(f.iw / r)), bh = Math.max(1, Math.round(f.ih / r));
+    const key = [f.piece || 0, bw, bh, gw, gh, P, r, p.off, p.gap, p.join, p.shape, p.tol, ALPHA_MIN, p.holes ? p.holeMin : 0, f.ib].join();
     const memo = f.file && GEO.get(f.file), hit = memo && memo.get(key);
     const bmp = hit ? null : (async () => createImageBitmap(await sourceOf(f), { resizeWidth: bw, resizeHeight: bh, resizeQuality: 'high' }))();
     if (bmp) bmp.catch(() => { }); // lỗi được báo khi chờ bên dưới
@@ -1064,12 +1150,19 @@ async function buildGeometry(p) {
     progress(i++ / S.files.length * 0.9, 'Tính đường cắt ' + f.name);
     await sleep();
     Object.assign(f, { gwc, ghc, BW: gw * r, BH: gh * r });
-    if (hit) { Object.assign(f, { thumb: hit.thumb, loops: hit.loops, occ: hit.occ }); if (f.ai) f.ai.outer = hit.outer; continue; }
+    if (hit) { Object.assign(f, { thumb: hit.thumb, bd: hit.bd, loops: hit.loops, occ: hit.occ }); if (f.ai) f.ai.outer = hit.outer; continue; }
     const cv = new OffscreenCanvas(gw, gh), cx = cv.getContext('2d', { willReadFrequently: true });
     const bmp = await bmpP;
-    f.thumb = bmp;
-    cx.clearRect(0, 0, gw, gh); cx.drawImage(bmp, P / r, P / r, f.w / r, f.h / r);
-    const px = cx.getImageData(0, 0, gw, gh).data, N = gw * gh, m = new Uint8Array(N);
+    f.thumb = bmp; f.bd = null;
+    const ix = (P + f.ib) / r;
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, gw, gh); cx.drawImage(bmp, ix, ix, f.iw / r, f.ih / r);
+    const N = gw * gh, m = new Uint8Array(N);
+    if (f.ib > 0) { // viền màu: nới phần hình ra đúng f.ib mm, giữ ở dạng nét để in ra vẫn mịn; từ đây viền được coi là một phần của hình
+      f.bd = borderPath(cx.getImageData(0, 0, gw, gh).data, gw, gh, r, f.ib);
+      cx.globalCompositeOperation = 'destination-over'; cx.scale(1 / r, 1 / r); cx.fillStyle = '#000'; cx.fill(f.bd, 'evenodd');
+      cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalCompositeOperation = 'source-over';
+    }
+    const px = cx.getImageData(0, 0, gw, gh).data;
     for (let k = 0; k < N; k++) m[k] = px[k * 4 + 3] >= ALPHA_MIN ? 1 : 0;
     let aiLoops = null; // nét cắt có sẵn trong file AI (đã co giãn theo cỡ in)
     if (f.ai) {
@@ -1889,6 +1982,8 @@ function cutPlan(sh, p) {
   const key = p.machine + p.origin + p.dotE + '|' + (sh.extraVer || 0);
   if (sh.plan && sh.plan.key === key) return sh.plan;
   const O = [p.origin[1] === 'r' ? sh.W - p.dotE : p.dotE, p.origin[0] === 'b' ? sh.H - p.dotE : p.dotE];
+  const bk = p.machine + p.origin + p.dotE, withEx = b => innerFirst(withExtra({ ...b, loops: b.loops.slice() }, sh, O), O);
+  if (sh.base && sh.base.bk === bk) { sh.plan = withEx(sh.base); sh.plan.key = key; return sh.plan; } // chỉ nét vẽ thêm đổi: không tính lại thứ tự cắt các tem
   const items = sh.items.filter(it => it.paths.length), n = items.length;
   const C = items.map(it => [(it.bb[0] + it.bb[2]) / 2, (it.bb[1] + it.bb[3]) / 2]);
   const dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
@@ -1971,7 +2066,8 @@ function cutPlan(sh, p) {
   const refine = order => { let r = route(order); for (let k = 0; k < 3; k++) { const r2 = route(twoOpt(r.order, r.entry, 150)); if (r2.travel < r.travel - 1e-6) r = r2; else break; } return r; };
   const sn = route(snake), best = [refine(nnC), refine(nnV), refine(snake)].reduce((u, v) => v.travel < u.travel ? v : u);
   // rắn bò cắt lần lượt, gọn mắt: chỉ đổi sang cách khác khi ngắn hơn rõ rệt (trên 5%)
-  sh.plan = innerFirst(withExtra(best.travel < sn.travel * 0.95 ? best : sn, sh, O), O);
+  sh.base = { ...(best.travel < sn.travel * 0.95 ? best : sn), bk };
+  sh.plan = withEx(sh.base);
   sh.plan.key = key;
   return sh.plan;
 }
@@ -2245,22 +2341,22 @@ function shrinkKeepThin(M, W, H, R) {
   return E;
 }
 async function buildTIF(sh, p, onp) {
-  await lutReady;
+  await lutReady; await loadFonts(sh);
   const dpi = outDpi(sh, p), s = dpi / 25.4, W = Math.max(1, Math.round(sh.W * s)), H = Math.max(1, Math.round(sh.H * s));
   sh.outDpi = dpi;
   const spot = p.machine === 'hbc' && p.spot, spp = 4 + (p.alpha ? 1 : 0) + (spot ? 1 : 0), RPS = Math.max(8, Math.min(256, Math.floor(4e6 / (W * 4))));
   // kênh Spot1 = phần hình thu vào R px (đĩa tròn, như Select > Modify > Contract của Photoshop), chỗ hẹp giữ nguyên;
   // file có sẵn kênh Spot1 thì chép kênh đó. Dải vẽ dư X hàng trên/dưới để phép co/giãn ở mép dải vẫn đúng
   const R = spot ? Math.max(0, Math.round(p.spotShrink)) : 0, X = R > 0 ? 2 * (R + 1) : 0, EH = RPS + 2 * X;
-  const own = spot && sh.items.some(it => S.files[it.fi].spotSrc);
+  const own = spot && (sh.items.some(it => S.files[it.fi].spotSrc) || (sh.texts || []).some(t => !t.spot)); // cần lớp riêng để biết chỗ nào tự tô Spot1
   const mk = () => { const c = new OffscreenCanvas(W, EH).getContext('2d', { willReadFrequently: true }); c.imageSmoothingQuality = 'high'; return c; };
-  const cx = mk(), mcx = own ? mk() : null, scx = own ? mk() : null; // ảnh / vùng hình cần tự tính / kênh Spot1 có sẵn
+  const cx = mk(), mcx = own ? mk() : null, scx = own ? mk() : null, icx = spot && sh.items.some(it => S.files[it.fi].spotSrc && S.files[it.fi].bd) ? mk() : null; // icx: ảnh có Spot1 sẵn kèm viền → chỉ viền được tự tô; // ảnh / vùng hình cần tự tính / kênh Spot1 có sẵn
   const G = S.geo, parts = [new Uint8Array(8)], offs = [], cnts = [], cm = [0, 0, 0, 0];
   let kcx = null;
   let pos = 8;
   for (const it of sh.items) {
     const f = S.files[it.fi];
-    const sz = { resizeWidth: Math.max(1, Math.round(f.w * s)), resizeHeight: Math.max(1, Math.round(f.h * s)), resizeQuality: 'high' };
+    const sz = { resizeWidth: Math.max(1, Math.round(f.iw * s)), resizeHeight: Math.max(1, Math.round(f.ih * s)), resizeQuality: 'high' };
     if (!f.big || f.bigKey !== sz.resizeWidth + 'x' + sz.resizeHeight) {
       f.big = await createImageBitmap(await sourceOf(f, s), sz); f.bigKey = sz.resizeWidth + 'x' + sz.resizeHeight;
       f.spotBig = f.spotSrc ? await createImageBitmap(f.spotSrc, sz) : null;
@@ -2268,23 +2364,27 @@ async function buildTIF(sh, p, onp) {
   }
   for (let y0 = 0; y0 < H; y0 += RPS) {
     const rows = Math.min(RPS, H - y0), top = y0 - X;
-    for (const c of [cx, mcx, scx]) if (c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, EH); }
+    for (const c of [cx, mcx, scx, icx]) if (c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, EH); }
     for (const it of sh.items) {
       if (it.iy1 * s < top - 2 || it.iy0 * s > top + EH + 2) continue;
       const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k);
       const T = [s * a, s * b, s * c, s * d, s * (e + it.bx), s * (g + it.by) - top];
       // đặt ảnh đúng lưới điểm ảnh, tỉ lệ 1:1 với ảnh đã thu sẵn: không nội suy lần 2 nên không bị nhoè (lệch tối đa nửa điểm ảnh)
-      const ox = T[0] * G.P + T[2] * G.P + T[4], oy = T[1] * G.P + T[3] * G.P + T[5], dw = f.big.width / s, dh = f.big.height / s;
+      const I = G.P + f.ib, ox = T[0] * I + T[2] * I + T[4], oy = T[1] * I + T[3] * I + T[5], dw = f.big.width / s, dh = f.big.height / s;
       T[4] += Math.round(ox) - ox; T[5] += Math.round(oy) - oy;
-      cx.setTransform(...T); cx.drawImage(f.big, G.P, G.P, dw, dh);
-      if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, G.P, G.P, dw, dh); }
-      else if (own) { mcx.setTransform(...T); mcx.drawImage(f.big, G.P, G.P, dw, dh); }
+      cx.setTransform(...T);
+      if (f.bd) { cx.fillStyle = bordColor(f); cx.fill(f.bd, 'evenodd'); if (own) { mcx.setTransform(...T); mcx.fill(f.bd, 'evenodd'); } } // viền màu nằm dưới ảnh, Spot1 tự tô
+      cx.drawImage(f.big, I, I, dw, dh);
+      if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, I, I, dw, dh); if (f.bd) { icx.setTransform(...T); icx.drawImage(f.big, I, I, dw, dh); } }
+      else if (own) { mcx.setTransform(...T); mcx.drawImage(f.big, I, I, dw, dh); }
     }
+    drawTexts(cx, sh, s, 0, top); if (own) drawTexts(mcx, sh, s, 0, top, t => t.spot); // chữ thêm trên tờ: in màu, kèm Spot1 nếu chọn
     let px = cx.getImageData(0, 0, W, EH).data, fill = null, sd = null;
     if (spot) {
       const src = mcx ? mcx.getImageData(0, 0, W, EH).data : px, M = new Uint8Array(W * EH);
       for (let k = 0; k < M.length; k++) M[k] = src[k * 4 + 3] >= ALPHA_MIN ? 1 : 0;
       fill = shrinkKeepThin(M, W, EH, R);
+      if (icx) { const im = icx.getImageData(0, 0, W, EH).data; for (let k = 0; k < fill.length; k++) if (im[k * 4 + 3] >= ALPHA_MIN) fill[k] = 0; } // trong ảnh: giữ đúng kênh Spot1 của file
       if (scx) sd = scx.getImageData(0, 0, W, EH).data; // kênh có sẵn: alpha = lượng mực
     }
     // dấu định vị / chấm tròn / tên file vẽ trên lớp riêng: không bị tô kênh Spot và in đen thuần K100
@@ -2384,7 +2484,10 @@ function viewBox(sh) { // chỗ trống cho canvas và tỉ lệ vừa khung
 function layoutView(sh) {
   const key = sh.W.toFixed(1) + 'x' + sh.H.toFixed(1);
   if (key !== VIEW.key) { VIEW.key = key; VIEW.z = 1; VIEW.x = VIEW.y = 0; } // tờ khác khổ: xem lại từ vừa khung
-  const { iw, ih, f } = viewBox(sh), s = VIEW.s = f * VIEW.z, w = Math.min(iw, sh.W * s), h = Math.min(ih, sh.H * s);
+  const { iw, ih, f } = viewBox(sh);
+  if (VIEW.z > 1 && VIEW.f && VIEW.f !== f) VIEW.z = Math.min(ZMAX, Math.max(1, VIEW.z * VIEW.f / f)); // khung đổi cỡ: giữ nguyên tỉ lệ đang xem
+  VIEW.f = f;
+  const s = VIEW.s = f * VIEW.z, w = Math.min(iw, sh.W * s), h = Math.min(ih, sh.H * s);
   VIEW.x = Math.min(Math.max(0, VIEW.x), Math.max(0, sh.W - w / s)); VIEW.y = Math.min(Math.max(0, VIEW.y), Math.max(0, sh.H - h / s));
   return { w, h, s };
 }
@@ -2398,7 +2501,7 @@ function zoomTo(z, cx, cy) { // phóng quanh điểm (cx, cy) trên màn hình; 
   const { iw, ih, f } = viewBox(sh), s = f * VIEW.z, m = document.querySelector('.mat').getBoundingClientRect();
   // canvas luôn nằm giữa khung: tính vị trí con trỏ trong canvas mới để điểm dưới con trỏ đứng yên
   const w = Math.min(iw, sh.W * s), h = Math.min(ih, sh.H * s), nl = m.left + (m.width - w) / 2, nt = m.top + (m.height - h) / 2;
-  VIEW.x = mx - (r.left + fx - nl) / s; VIEW.y = my - (r.top + fy - nt) / s;
+  VIEW.f = f; VIEW.x = mx - (r.left + fx - nl) / s; VIEW.y = my - (r.top + fy - nt) / s;
   draw();
 }
 function draw() {
@@ -2418,8 +2521,9 @@ function draw() {
     if (it.bb[2] < X0 || it.bb[3] < Y0 || it.bb[0] > X0 + vw / vs || it.bb[1] > Y0 + vh / vs) continue; // ngoài phần đang xem
     const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k);
     ctx.setTransform(k * a, k * b, k * c, k * d, k * (e + it.bx - X0), k * (g + it.by - Y0));
-    ctx.drawImage(f.thumb, G.P, G.P, f.w, f.h);
+    paintArt(ctx, f, G.P);
   }
+  drawTexts(ctx, sh, k, k * X0, k * Y0);
   ctx.setTransform(k, 0, 0, k, -k * X0, -k * Y0);
   const u = dpr / k; // 1 điểm ảnh màn hình tính bằng mm: nét và chấm giữ nguyên cỡ khi phóng to
   ctx.strokeStyle = '#e0157a'; ctx.lineWidth = u; ctx.lineJoin = 'round';
@@ -2431,6 +2535,20 @@ function draw() {
   ctx.save(); ctx.lineWidth = 1.5 * u; ctx.lineCap = 'round';
   const path = (P, closed) => { ctx.beginPath(); P.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); if (closed) ctx.closePath(); ctx.stroke(); };
   for (const e of sh.extra || []) path(e.pts, e.closed);
+  if (DR.tmp) { ctx.strokeStyle = '#1a73e8'; path(DR.tmp.pts, true); ctx.strokeStyle = '#e0157a'; }
+  const pick = DR.tmp || curSel();
+  if (pick) { // khung chọn + ô kéo đổi cỡ
+    ctx.save(); ctx.strokeStyle = '#1a73e8'; ctx.lineWidth = u; ctx.setLineDash([4 * u, 3 * u]);
+    const B = isText(pick) ? textCorners(pick) : boxPts(objBox(pick)); path(B, true); ctx.setLineDash([]);
+    if (!DR.tmp) for (const [x, y] of handlesOf(pick)) { const r = 3.5 * u; ctx.fillStyle = '#fff'; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); ctx.strokeRect(x - r, y - r, 2 * r, 2 * r); }
+    if (DR.op) { // số đo khi đang kéo
+      const b = objBox(pick), t = isText(pick) ? 'Cao chữ ' + pick.size.toFixed(1) + ' mm' : b[2].toFixed(1) + ' × ' + b[3].toFixed(1) + ' mm';
+      ctx.font = '600 ' + 12 * u + 'px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const w = ctx.measureText(t).width + 10 * u, cx = Math.min(X0 + vw / vs - w / 2, Math.max(X0 + w / 2, b[0] + b[2] / 2)), cy = Math.min(Y0 + vh / vs - 10 * u, b[1] + b[3] + 14 * u);
+      ctx.fillStyle = '#1a73e8'; ctx.fillRect(cx - w / 2, cy - 9 * u, w, 18 * u); ctx.fillStyle = '#fff'; ctx.fillText(t, cx, cy);
+    }
+    ctx.restore();
+  }
   if (DR.cur && DR.cur.length) {
     ctx.strokeStyle = '#1a73e8';
     if (DR.mode !== 'pts') path(DR.cur, false);
@@ -2462,8 +2580,9 @@ function draw() {
 /* ---------- vẽ thêm đường cắt tự do lên tờ đã xếp ---------- */
 // nét vẽ lưu trên tờ (sh.extra, toạ độ tờ mm); xếp lại thì tờ mới không còn nét vẽ
 // vẽ bấm điểm: mỗi điểm neo là [x, y] kèm tay kéo cong .o (phía ra) và .i (phía vào), tính từ điểm neo, mm; không có tay kéo = góc nhọn
-const DR = { mode: null, cur: null, hover: null, down: false, closing: false, near: false, start: null, t: 0 };
-const drReset = () => { DR.cur = DR.hover = DR.start = null; DR.down = DR.closing = DR.near = false; };
+// tmp = hình đang kéo vẽ, sel = nét vẽ/chữ đang chọn, op = thao tác kéo đang làm (new / move / size)
+const DR = { pick: false, bf: -1, tmp: null, sel: null, op: null, seq: 0, mode: null, cur: null, hover: null, down: false, closing: false, near: false, start: null, t: 0 };
+const drReset = () => { DR.cur = DR.hover = DR.start = DR.tmp = DR.op = null; DR.down = DR.closing = DR.near = false; };
 // các điểm neo → đường gấp khúc lệch không quá tol mm so với đường cong Bézier; đoạn không có tay kéo giữ 1 đoạn thẳng
 function penPath(N, closed, tol) {
   const P = [[N[0][0], N[0][1]]], m = closed ? N.length : N.length - 1;
@@ -2477,12 +2596,223 @@ function penPath(N, closed, tol) {
   }
   return P;
 }
+/* ---------- hình cơ bản (đường cắt) và chữ in ---------- */
+const MODES = { drSel: null, drPts: 'pts', drFree: 'free', drStar: 'star', drRect: 'rect', drEll: 'ell', drText: 'text', drBord: 'bord' }, isShapeMode = m => m === 'star' || m === 'rect' || m === 'ell';
+const curSheet = () => S.plan && S.plan.sheets[S.sheet], isText = o => o.text !== undefined;
+const curSel = () => { const sh = curSheet(), o = DR.sel; return sh && o && ((sh.extra || []).includes(o) || (sh.texts || []).includes(o)) ? o : null; };
+function starUnit(n, sharp) { // ngôi sao đều trong khung 1 × 1, kèm tỉ lệ rộng/cao thật
+  const P = []; for (let i = 0; i < 2 * n; i++) { const a = -Math.PI / 2 + i * Math.PI / n, r = i % 2 ? 1 - sharp / 100 : 1; P.push([r * Math.cos(a), r * Math.sin(a)]); }
+  const xs = P.map(q => q[0]), ys = P.map(q => q[1]), x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+  return { P: P.map(q => [(q[0] - x) / w, (q[1] - y) / h]), asp: w / h };
+}
+// dựng lại điểm cắt của một nét từ thông số hình (shape) hoặc từ các điểm neo của bút (nodes)
+function rebuild(e) {
+  const g = e.shape, tol = Math.max(0.05, params().tol);
+  if (g) {
+    const { x, y, w, h } = g, K = 0.5523;
+    const nd = (px, py, i, o) => { const q = [px, py]; if (i) q.i = i; if (o) q.o = o; return q; };
+    let N;
+    if (g.t === 'star') N = starUnit(g.n, g.sharp).P.map(q => [x + q[0] * w, y + q[1] * h]);
+    else {
+      const rx = g.t === 'ell' ? w / 2 : Math.min(g.r || 0, w / 2, h / 2), ry = g.t === 'ell' ? h / 2 : rx, a = rx * K, b = ry * K, X = x + w, Y = y + h;
+      N = rx < 0.05 ? [[x, y], [X, y], [X, Y], [x, Y]] : [nd(x + rx, y, [-a, 0]), nd(X - rx, y, null, [a, 0]), nd(X, y + ry, [0, -b]), nd(X, Y - ry, null, [0, b]), nd(X - rx, Y, [a, 0]), nd(x + rx, Y, null, [-a, 0]), nd(x, Y - ry, [0, b]), nd(x, y + ry, null, [0, -b])];
+    }
+    e.pts = penPath(N, true, tol); e.closed = true;
+  } else if (e.nodes) e.pts = penPath(e.nodes, e.closed, tol).map(drIn);
+  else return;
+  e.pts = e.pts.filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 1e-3);
+  const P = e.pts; if (e.closed && P.length > 1 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-3) P.pop();
+}
+const TFONT = t => (t.ital ? 'italic ' : '') + (t.bold ? 'bold ' : '');
+const textPx = t => t.size / 0.72; // cỡ chữ để chữ in hoa cao đúng t.size
+const MEAS = new OffscreenCanvas(8, 8).getContext('2d');
+function textBox(t) { // nửa rộng, mép trên, mép dưới (mm, tính từ tâm chữ, chưa xoay); chừa dấu tiếng Việt phía trên và chân chữ phía dưới
+  MEAS.font = TFONT(t) + '200px "' + t.font + '", Arial, sans-serif';
+  const L = t.text.split('\n'), f = textPx(t), w = Math.max(2, ...L.map(l => MEAS.measureText(l).width)) / 200 * f, h = t.size + (L.length - 1) * f * 1.25;
+  return { hw: w / 2, top: -h / 2 - 0.22 * f, bot: h / 2 + 0.24 * f };
+}
+function textCorners(t) {
+  const b = textBox(t), a = t.ang * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return [[-b.hw, b.top], [b.hw, b.top], [b.hw, b.bot], [-b.hw, b.bot]].map(([x, y]) => [t.x + x * c - y * s, t.y + x * s + y * c]);
+}
+// vẽ chữ của tờ: s = điểm ảnh trên 1 mm, (ox, oy) = góc trên trái của khung vẽ (điểm ảnh)
+function drawTexts(ctx, sh, s, ox, oy, only) {
+  for (const t of sh.texts || []) {
+    if (only && !only(t)) continue;
+    const a = t.ang * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), f = textPx(t) * s, L = t.text.split('\n'), h = t.size * s + (L.length - 1) * f * 1.25;
+    ctx.save(); ctx.setTransform(c, n, -n, c, t.x * s - ox, t.y * s - oy);
+    ctx.font = TFONT(t) + f + 'px "' + t.font + '", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = t.color;
+    L.forEach((l, i) => ctx.fillText(l, 0, -h / 2 + t.size * s + i * f * 1.25));
+    ctx.restore();
+  }
+}
+const loadFonts = sh => Promise.all((sh.texts || []).map(t => document.fonts.load(TFONT(t) + '20px "' + t.font + '"', t.text).catch(() => { })));
+const ptsBox = P => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [x, y] of P) { if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; } return [a, b, c - a, d - b]; };
+const objBox = o => isText(o) ? ptsBox(textCorners(o)) : o.shape ? [o.shape.x, o.shape.y, o.shape.w, o.shape.h] : ptsBox(o.pts); // [x, y, rộng, cao]
+const boxPts = ([x, y, w, h]) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+function handlesOf(o) { // [x, y, hx, hy]: hx, hy = 0 / 0.5 / 1 theo cạnh; chữ chỉ có 4 góc
+  if (isText(o)) return textCorners(o).map(q => [q[0], q[1], 0, 0]);
+  const [x, y, w, h] = objBox(o), R = [];
+  for (const hy of [0, 0.5, 1]) for (const hx of [0, 0.5, 1]) if (hx !== 0.5 || hy !== 0.5) R.push([x + w * hx, y + h * hy, hx, hy]);
+  return R;
+}
+const cloneObj = o => ({ ...o, shape: o.shape && { ...o.shape }, pts: o.pts && o.pts.map(q => q.slice()), nodes: o.nodes && o.nodes.map(q => Object.assign([q[0], q[1]], { i: q.i, o: q.o })) });
+function setBox(o, org, [x, y, w, h]) { // đưa nét o về khung mới, tính từ bản gốc org để không cộng dồn sai số
+  if (o.shape) { Object.assign(o.shape, { x, y, w, h }); rebuild(o); return; }
+  const [X, Y, W, H] = objBox(org), kx = W > 1e-6 ? w / W : 1, ky = H > 1e-6 ? h / H : 1, m = q => [x + (q[0] - X) * kx, y + (q[1] - Y) * ky], v = q => q && [q[0] * kx, q[1] * ky];
+  if (org.nodes) { o.nodes = org.nodes.map(q => Object.assign(m(q), { i: v(q.i), o: v(q.o) })); rebuild(o); } else o.pts = org.pts.map(m);
+}
+function nearLine(P, closed, q, d) {
+  for (let i = closed ? 0 : 1; i < P.length; i++) {
+    const a = P[(i || P.length) - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l)) : 0;
+    if (Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy) < d) return true;
+  }
+  return false;
+}
+// tìm thứ dưới con trỏ: ô kéo của hình đang chọn → chữ → nét vẽ (bấm gần nét; bên trong hình thì chỉ khi hình đó đang được chọn)
+function hitHandle(q) { const o = curSel(); if (!o) return null; return handlesOf(o).find(h => Math.hypot(h[0] - q[0], h[1] - q[1]) < 7 * drPx()) || null; }
+function hitObj(q) {
+  const sh = curSheet(), o = curSel(); if (!sh) return null;
+  for (const t of (sh.texts || []).slice().reverse()) if (inPoly(textCorners(t), q[0], q[1])) return t;
+  for (const e of (sh.extra || []).slice().reverse()) if (nearLine(e.pts, e.closed, q, 6 * drPx())) return e;
+  return o && !isText(o) && o.closed && inPoly(o.pts, q[0], q[1]) ? o : null;
+}
+const num = (id, d, lo, hi) => { const v = parseFloat($(id).value); return Math.min(hi, Math.max(lo, isFinite(v) ? v : d)); };
+const shapeOpts = () => ({ n: Math.round(num('pN', 5, 3, 60)), sharp: num('pSharp', 60, 5, 90), r: num('pR', 0, 0, 1000) });
+const textOpts = () => ({ font: $('tFont').value, size: num('tSize', 10, 1, 1000), bold: $('tBold').checked, ital: $('tItal').checked, color: $('tColor').value, ang: num('tAng', 0, -360, 360), spot: $('tSpot').checked });
+function opMove(q, shift, alt) { // q = vị trí chuột (mm, trong tờ)
+  const op = DR.op, sh = curSheet(); if (!op || !sh) return;
+  op.q = q; op.moved = true;
+  if (op.t === 'new') { // kéo từ góc này sang góc kia; Shift = vuông / tròn; Alt = vẽ từ tâm ra; ngôi sao luôn đều cánh
+    const a = op.a, o = shapeOpts(), asp = DR.mode === 'star' ? starUnit(o.n, o.sharp).asp : shift ? 1 : 0;
+    let w = Math.abs(q[0] - a[0]), h = Math.abs(q[1] - a[1]); const L = q[0] < a[0], T = q[1] < a[1];
+    const mw = alt ? Math.min(a[0], sh.W - a[0]) : L ? a[0] : sh.W - a[0], mh = alt ? Math.min(a[1], sh.H - a[1]) : T ? a[1] : sh.H - a[1];
+    if (asp) { w = Math.max(w, h * asp); h = w / asp; const k = Math.min(1, mw / w, mh / h); w *= k; h *= k; } else { w = Math.min(w, mw); h = Math.min(h, mh); }
+    DR.tmp = { closed: true, pts: [], shape: { t: DR.mode, ...o, x: alt || L ? a[0] - w : a[0], y: alt || T ? a[1] - h : a[1], w: alt ? 2 * w : w, h: alt ? 2 * h : h } };
+    rebuild(DR.tmp);
+  } else if (op.t === 'move') {
+    const o = DR.sel, b = objBox(op.org); let dx = q[0] - op.a[0], dy = q[1] - op.a[1];
+    if (shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift: dời thẳng ngang / dọc
+    if (isText(o)) { o.x = Math.min(sh.W, Math.max(0, op.org.x + dx)); o.y = Math.min(sh.H, Math.max(0, op.org.y + dy)); }
+    else setBox(o, op.org, [Math.min(sh.W - b[2], Math.max(0, b[0] + dx)), Math.min(sh.H - b[3], Math.max(0, b[1] + dy)), b[2], b[3]]);
+  } else if (op.t === 'size') {
+    const o = DR.sel;
+    if (isText(o)) { const d0 = Math.hypot(op.a[0] - o.x, op.a[1] - o.y) || 1; o.size = Math.min(1000, Math.max(1, op.org.size * Math.hypot(q[0] - o.x, q[1] - o.y) / d0)); }
+    else {
+      const b = objBox(op.org), [, , hx, hy] = op.h, fx = b[0] + b[2] * (1 - hx), fy = b[1] + b[3] * (1 - hy); // cạnh đối diện đứng yên
+      let w = hx === 0.5 ? b[2] : Math.max(1, hx ? q[0] - fx : fx - q[0]), h = hy === 0.5 ? b[3] : Math.max(1, hy ? q[1] - fy : fy - q[1]);
+      if (shift && hx !== 0.5 && hy !== 0.5 && b[2] > 0 && b[3] > 0) { // Shift: giữ tỉ lệ
+        const k = Math.min(Math.max(w / b[2], h / b[3]), (hx ? sh.W - fx : fx) / b[2], (hy ? sh.H - fy : fy) / b[3]); w = b[2] * k; h = b[3] * k;
+      }
+      setBox(o, op.org, [hx === 0.5 ? b[0] : hx ? fx : fx - w, hy === 0.5 ? b[1] : hy ? fy : fy - h, w, h]);
+    }
+  }
+  propValues(); drawSoon();
+}
+function opEnd() {
+  const op = DR.op, sh = curSheet(); DR.op = null; if (!op || !sh) { DR.tmp = null; return; }
+  if (op.t === 'new') {
+    const e = DR.tmp; DR.tmp = null;
+    if (e && e.shape.w >= 1 && e.shape.h >= 1) { e.id = ++DR.seq; (sh.extra || (sh.extra = [])).push(e); DR.sel = e; }
+  }
+  if (op.t === 'new' || (op.moved && !isText(DR.sel))) drSheetChanged(); else { drHint(); draw(); }
+  if (op.focus) { $('tText').focus(); $('tText').select(); }
+}
+function addText(q) {
+  const sh = curSheet(), t = { id: ++DR.seq, x: q[0], y: q[1], text: 'Chữ mới', ...textOpts() };
+  (sh.texts || (sh.texts = [])).push(t); DR.sel = t; DR.mode = null; return t;
+}
+function delSel() {
+  const sh = curSheet(), o = curSel(); if (!o) return; DR.sel = null;
+  if (isText(o)) { sh.texts = sh.texts.filter(t => t !== o); drHint(); draw(); } else { sh.extra = sh.extra.filter(e => e !== o); drSheetChanged(); }
+}
+// hàng thông số: của thứ đang chọn, hoặc của hình/chữ sắp vẽ
+function propValues() {
+  if (DR.mode === 'bord') { bordValues(); return; }
+  const o = DR.tmp || curSel(), set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; }, r1 = v => Math.round(v * 10) / 10;
+  if (o && isText(o)) { set('tText', o.text); set('tFont', o.font); set('tSize', r1(o.size)); set('tColor', o.color); set('tAng', r1(o.ang)); $('tBold').checked = o.bold; $('tItal').checked = o.ital; $('tSpot').checked = o.spot; return; }
+  const b = o && objBox(o); set('pW', b ? r1(b[2]) : ''); set('pH', b ? r1(b[3]) : ''); $('pW').disabled = $('pH').disabled = !b;
+  if (o && o.shape) { if (o.shape.t === 'star') { set('pN', o.shape.n); set('pSharp', o.shape.sharp); } else if (o.shape.t === 'rect') set('pR', o.shape.r); }
+}
+function syncProps() {
+  const o = curSel(), sh = curSheet(), any = sh && ((sh.extra || []).length || (sh.texts || []).length), kind = o ? (isText(o) ? 'text' : o.shape ? o.shape.t : 'line') : DR.mode;
+  $('propBar').hidden = !sh || DR.mode === 'pts' || DR.mode === 'free' || (!DR.mode && !any);
+  $('pText').hidden = kind !== 'text'; $('pBox').hidden = !kind || kind === 'text'; $('pStar').hidden = kind !== 'star'; $('pRect').hidden = kind !== 'rect'; $('pBord').hidden = kind !== 'bord'; if (kind === 'bord') $('pBox').hidden = true;
+  $('pDup').hidden = $('pDel').hidden = !o; $('tText').disabled = !(o && kind === 'text');
+  if (kind === 'text' && !o) $('tText').value = '';
+  propValues();
+}
+function propChanged(id) { // sửa số / chữ ở hàng thông số → áp ngay vào thứ đang chọn
+  const o = curSel(), sh = curSheet(); if (!o || !sh) return;
+  if (isText(o)) {
+    Object.assign(o, textOpts()); o.text = $('tText').value; draw();
+    if (id === 'tFont' || id === 'tBold' || id === 'tItal') loadFonts(sh).then(draw);
+    return;
+  }
+  const b = objBox(o), org = cloneObj(o); let [x, y, w, h] = b;
+  if (id === 'pW') { w = num('pW', w, 1, sh.W); x = Math.min(sh.W - w, Math.max(0, x + (b[2] - w) / 2)); }
+  if (id === 'pH') { h = num('pH', h, 1, sh.H); y = Math.min(sh.H - h, Math.max(0, y + (b[3] - h) / 2)); }
+  if (o.shape) { const v = shapeOpts(); if (id === 'pR') o.shape.r = v.r; if (id === 'pN' || id === 'pSharp') { o.shape.n = v.n; o.shape.sharp = v.sharp; } }
+  setBox(o, org, [x, y, w, h]); drSheetChanged();
+}
+/* ---------- chọn hình và chỉnh viền màu ---------- */
+function itemAt(q) { // tem dưới con trỏ và vị trí (0..1) trong ảnh của nó
+  const sh = curSheet(), G = S.geo; if (!sh) return null;
+  for (const it of sh.items) {
+    if (q[0] < it.bb[0] || q[0] > it.bb[2] || q[1] < it.bb[1] || q[1] > it.bb[3]) continue;
+    const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k), x = q[0] - e - it.bx, y = q[1] - g - it.by, D = a * d - b * c, u = (d * x - c * y) / D, v = (a * y - b * x) / D;
+    const X = (u - G.P - f.ib) / f.iw, Y = (v - G.P - f.ib) / f.ih, on = X >= 0 && X < 1 && Y >= 0 && Y < 1, rgba = on ? colorAt(f, X, Y) : null;
+    if ((rgba && rgba[3] >= ALPHA_MIN) || it.paths.some(L => inPoly(L, q[0], q[1]))) return { fi: it.fi, rgba: rgba && rgba[3] >= ALPHA_MIN ? rgba : null };
+  }
+  return null;
+}
+const PX1 = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+function colorAt(f, X, Y) { PX1.clearRect(0, 0, 1, 1); PX1.drawImage(f.thumb, -Math.floor(X * f.thumb.width), -Math.floor(Y * f.thumb.height)); return PX1.getImageData(0, 0, 1, 1).data; }
+const bordFiles = () => DR.bf < 0 ? S.files.filter(f => !f.ai) : S.files[DR.bf] && !S.files[DR.bf].ai ? [S.files[DR.bf]] : [];
+function setBord(v) { // v: phần cần đổi { w } hoặc { c, auto }
+  const L = bordFiles(); let geo = false;
+  if (!L.length) { log('File AI/PDF giữ nguyên đường cắt có sẵn nên không thêm viền được.', 'warn'); return; }
+  for (const f of L) {
+    const o = f.bord || { w: 0, c: '', auto: true }, n = { ...o, ...v };
+    if (v.w === undefined && !n.w) n.w = 2; // chọn màu khi chưa có viền: mặc định viền 2 mm
+    if (n.w !== o.w) geo = true;
+    f.bord = n;
+  }
+  if (geo) recompute(true); else draw(); // chỉ đổi màu: không phải xếp lại
+  propValues();
+}
+function bordClick(q) {
+  const h = itemAt(q); if (!h) return;
+  if (DR.pick) {
+    if (!h.rgba) { log('Chỗ vừa bấm không có màu của hình. Hãy bấm vào phần có hình.', 'warn'); return; }
+    DR.pick = false; setBord({ c: hexOf(h.rgba[0], h.rgba[1], h.rgba[2]), auto: false });
+  } else DR.bf = h.fi;
+  drHint();
+}
+function bordValues() {
+  const set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; }, sel = $('bFile'), names = ['Mọi hình', ...S.files.map(f => f.name)], key = names.join('|');
+  if (DR.bf >= S.files.length) DR.bf = -1;
+  if (sel.dataset.key !== key) { sel.dataset.key = key; sel.replaceChildren(...names.map((t, i) => new Option(t, i - 1))); DR.bf = -1; }
+  sel.value = DR.bf;
+  const L = bordFiles(), ws = new Set(L.map(f => f.bord ? f.bord.w : 0)), cs = new Set(L.map(bordColor));
+  set('bW', ws.size === 1 ? [...ws][0] : ''); $('bW').placeholder = ws.size > 1 ? 'nhiều cỡ' : '';
+  set('bColor', cs.size ? [...cs][0] : '#ffffff'); $('bPick').classList.toggle('on', DR.pick);
+}
+function setMode(m) { DR.pick = false; const had = DR.mode; DR.mode = had === m ? null : m; drReset(); if (DR.mode) DR.sel = null; drHint(); draw(); }
 function drHint() {
-  $('drPts').classList.toggle('on', DR.mode === 'pts'); $('drFree').classList.toggle('on', DR.mode === 'free');
-  $('cv').classList.toggle('drawing', !!DR.mode);
-  const sh = S.plan && S.plan.sheets[S.sheet], n = sh && sh.extra ? sh.extra.length : 0;
+  for (const id in MODES) $(id).classList.toggle('on', DR.mode === MODES[id]);
+  $('cv').classList.toggle('drawing', !!DR.mode); if (DR.mode) $('cv').classList.remove('hit');
+  const sh = curSheet(), n = sh && sh.extra ? sh.extra.length : 0, m = sh && sh.texts ? sh.texts.length : 0;
   $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm = góc nhọn · bấm rồi giữ chuột kéo = đường cong (giữ Alt: bẻ riêng phía ra) · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Backspace = bỏ điểm cuối · Esc = huỷ. Giữ phím cách rồi kéo = dời tờ. '
-    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · thả gần điểm đầu = khép kín. ' : '') + (n ? n + ' nét vẽ trên tờ này (xếp lại sẽ mất).' : '');
+    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · thả gần điểm đầu = khép kín. '
+    : DR.mode === 'star' ? 'Giữ chuột kéo để vẽ ngôi sao · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
+    : DR.mode === 'rect' ? 'Giữ chuột kéo để vẽ chữ nhật · Shift = hình vuông · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
+    : DR.mode === 'ell' ? 'Giữ chuột kéo để vẽ elip · Shift = hình tròn · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
+    : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền được in, đường cắt tự lùi ra ngoài viền. Đổi độ dày thì app xếp lại tờ. ')
+    : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
+    : curSel() ? 'Kéo = dời · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
+    : n + m ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' trên tờ này (xếp lại sẽ mất).' : '');
+  syncProps();
 }
 function drSheetChanged() { const sh = S.plan && S.plan.sheets[S.sheet]; if (sh) { sh.extraVer = (sh.extraVer || 0) + 1; sh.plan = null; } renderStats(); draw(); drHint(); }
 const drRaw = e => { const r = $('cv').getBoundingClientRect(); return [VIEW.x + (e.clientX - r.left) / VIEW.s, VIEW.y + (e.clientY - r.top) / VIEW.s]; };
@@ -2493,26 +2823,70 @@ function drFinish(closed) {
   const sh = S.plan && S.plan.sheets[S.sheet]; let P = DR.cur; drReset();
   if (sh && P && P.length > 1) {
     const tol = Math.max(0.05, params().tol);
-    if (DR.mode === 'pts') {
-      P = penPath(P, closed, tol).map(drIn).filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 1e-3);
-      if (closed && P.length > 1 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-3) P.pop();
-    }
+    const e = { closed, id: ++DR.seq };
+    if (DR.mode === 'pts') { e.nodes = P; rebuild(e); P = e.pts; }
     if (DR.mode === 'free') { // làm mượt nét tay, bớt điểm
       for (let it = 0; it < 2; it++) P = P.map((q, i) => i === 0 || i === P.length - 1 ? q : [(P[i - 1][0] + 2 * q[0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * q[1] + P[i + 1][1]) / 4]);
       P = closed ? simplifyClosed(P, tol) : dpOpen(P, tol);
     }
-    if (P.length > (closed ? 2 : 1)) (sh.extra || (sh.extra = [])).push({ pts: P, closed });
+    if (P.length > (closed ? 2 : 1)) { e.pts = P; (sh.extra || (sh.extra = [])).push(e); }
   }
   drSheetChanged();
 }
-$('drPts').onclick = () => { DR.mode = DR.mode === 'pts' ? null : 'pts'; drReset(); $('drPts').blur(); drHint(); draw(); };
-$('drFree').onclick = () => { DR.mode = DR.mode === 'free' ? null : 'free'; drReset(); $('drFree').blur(); drHint(); draw(); };
-$('drUndo').onclick = () => { const sh = S.plan && S.plan.sheets[S.sheet]; if (DR.cur) { drReset(); draw(); return; } if (sh && sh.extra && sh.extra.length) { sh.extra.pop(); drSheetChanged(); } };
-$('drClear').onclick = () => { const sh = S.plan && S.plan.sheets[S.sheet]; drReset(); if (sh && sh.extra && sh.extra.length && confirm('Xoá hết ' + sh.extra.length + ' nét vẽ trên tờ này?')) { sh.extra = []; drSheetChanged(); } else draw(); };
+for (const id in MODES) $(id).onclick = () => { $(id).blur(); if (id === 'drSel') { DR.mode = null; drReset(); drHint(); draw(); } else setMode(MODES[id]); };
+$('drUndo').onclick = () => { // xoá thứ thêm sau cùng, dù là nét vẽ hay chữ
+  const sh = curSheet(); $('drUndo').blur(); if (DR.cur) { drReset(); draw(); return; } if (!sh) return;
+  const o = [...(sh.extra || []), ...(sh.texts || [])].sort((a, b) => b.id - a.id)[0]; if (o) { DR.sel = o; delSel(); }
+};
+let clearT = 0;
+const clearIdle = () => { clearTimeout(clearT); clearT = 0; $('drClear').textContent = 'Xoá hết'; };
+$('drClear').onclick = () => { // bấm 2 lần mới xoá
+  const sh = curSheet(), n = sh ? (sh.extra || []).length + (sh.texts || []).length : 0; drReset(); $('drClear').blur();
+  if (!n) { clearIdle(); draw(); return; }
+  if (!clearT) { $('drClear').textContent = 'Bấm lần nữa để xoá ' + n; clearT = setTimeout(clearIdle, 4000); return; }
+  clearIdle(); sh.extra = []; sh.texts = []; DR.sel = null; drSheetChanged();
+};
+$('pDel').onclick = delSel;
+$('bFile').onchange = () => { DR.bf = +$('bFile').value; $('bFile').blur(); DR.pick = false; drHint(); };
+$('bW').addEventListener('change', () => { const v = parseFloat($('bW').value); if (isFinite(v)) setBord({ w: Math.min(30, Math.max(0, v)) }); });
+$('bColor').addEventListener('input', () => setBord({ c: $('bColor').value, auto: false }));
+$('bPick').onclick = () => { DR.pick = !DR.pick; $('bPick').blur(); drHint(); };
+$('bAuto').onclick = () => { $('bAuto').blur(); DR.pick = false; setBord({ auto: true }); drHint(); };
+$('bOff').onclick = () => { $('bOff').blur(); DR.pick = false; setBord({ w: 0 }); drHint(); };
+$('pDup').onclick = () => {
+  const sh = curSheet(), o = curSel(); $('pDup').blur(); if (!o) return;
+  const c = cloneObj(o), [x, y, w, h] = objBox(o), dx = x + w + 5 <= sh.W ? 5 : -Math.min(5, x), dy = y + h + 5 <= sh.H ? 5 : -Math.min(5, y); c.id = ++DR.seq;
+  if (isText(c)) { c.x += dx; c.y += dy; sh.texts.push(c); DR.sel = c; drHint(); draw(); } else { setBox(c, cloneObj(o), [x + dx, y + dy, w, h]); sh.extra.push(c); DR.sel = c; drSheetChanged(); }
+};
+for (const id of ['pW', 'pH']) $(id).addEventListener('change', () => propChanged(id)); // đổi cỡ khi gõ xong, không nhảy theo từng chữ số
+for (const id of ['pN', 'pSharp', 'pR', 'tText', 'tFont', 'tSize', 'tBold', 'tItal', 'tColor', 'tAng', 'tSpot']) $(id).addEventListener('input', () => propChanged(id));
+$('tText').addEventListener('blur', () => { const sh = curSheet(), e = sh && (sh.texts || []).filter(t => !t.text.trim()); if (e && e.length) { sh.texts = sh.texts.filter(t => t.text.trim()); drHint(); draw(); } }); // chữ để trống thì bỏ
+const FONTS = ['Arial', 'Arial Black', 'Be Vietnam Pro', 'Barlow Condensed', 'Times New Roman', 'Tahoma', 'Verdana', 'Georgia', 'Segoe UI', 'Segoe Print', 'Segoe Script', 'Impact', 'Comic Sans MS', 'Courier New'];
+const fillFonts = L => { const v = $('tFont').value || 'Arial'; $('tFont').replaceChildren(...L.map(f => new Option(f, f))); $('tFont').value = L.includes(v) ? v : L[0]; };
+fillFonts(FONTS);
+if (window.queryLocalFonts) {
+  $('tLocal').hidden = false;
+  $('tLocal').onclick = async () => {
+    try { const L = [...new Set([...FONTS, ...(await window.queryLocalFonts()).map(f => f.family)])].sort((a, b) => a.localeCompare(b, 'vi')); fillFonts(L); propValues(); log('Đã lấy ' + L.length + ' phông chữ trong máy.', 'ok'); }
+    catch (_) { log('Trình duyệt chưa cho đọc danh sách phông trong máy. Hãy bấm Cho phép khi được hỏi, hoặc mở app bằng link web.', 'err'); }
+  };
+}
 const PAN = { on: false, space: false, x: 0, y: 0 };
 const panCls = () => { $('cv').classList.toggle('pan', PAN.space); $('cv').classList.toggle('panning', PAN.on); };
 $('cv').addEventListener('pointerdown', e => {
   if (!S.plan) return;
+  if (e.button === 0 && !PAN.space && DR.mode !== 'pts' && DR.mode !== 'free') { // chọn / sửa, vẽ hình cơ bản, đặt chữ
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (DR.mode === 'bord') { e.preventDefault(); bordClick(drMm(e)); return; }
+    const q = drMm(e), h = hitHandle(drRaw(e)), o = h ? null : DR.mode && DR.mode !== 'text' ? null : hitObj(q);
+    let op = null;
+    if (h) op = { t: 'size', h, a: [h[0], h[1]], off: [h[0] - drRaw(e)[0], h[1] - drRaw(e)[1]], org: cloneObj(DR.sel) };
+    else if (o) { DR.sel = o; DR.mode = null; op = { t: 'move', a: q, org: cloneObj(o) }; }
+    else if (DR.mode === 'text') op = { t: 'move', a: q, org: cloneObj(addText(q)), focus: true };
+    else if (DR.mode) { DR.sel = null; op = { t: 'new', a: q }; }
+    if (op) { e.preventDefault(); DR.op = op; DR.start = [e.clientX, e.clientY]; $('cv').setPointerCapture(e.pointerId); draw(); return; }
+    if (DR.sel) { DR.sel = null; drHint(); draw(); }
+  }
   if (VIEW.z > 1 && (e.button === 1 || (e.button === 0 && (PAN.space || !DR.mode)))) { // dời tờ đang phóng to
     e.preventDefault(); PAN.on = true; PAN.x = e.clientX; PAN.y = e.clientY; $('cv').setPointerCapture(e.pointerId); panCls(); return;
   }
@@ -2533,7 +2907,12 @@ $('cv').addEventListener('pointerdown', e => {
 $('cv').addEventListener('pointermove', e => {
   if (!S.plan) return;
   if (PAN.on) { VIEW.x -= (e.clientX - PAN.x) / VIEW.s; VIEW.y -= (e.clientY - PAN.y) / VIEW.s; PAN.x = e.clientX; PAN.y = e.clientY; drawSoon(); return; }
-  if (!DR.mode || !DR.cur) return;
+  if (DR.op) {
+    if (DR.start && Math.hypot(e.clientX - DR.start[0], e.clientY - DR.start[1]) < 3) return; // rung tay khi bấm
+    DR.start = null; const f = DR.op.off || [0, 0], r = drRaw(e); opMove(drIn([r[0] + f[0], r[1] + f[1]]), e.shiftKey, e.altKey); return;
+  }
+  if (!DR.mode) { $('cv').classList.toggle('hit', !!(hitHandle(drRaw(e)) || hitObj(drMm(e)))); return; }
+  if (!DR.cur) return;
   const q = drMm(e), N = DR.cur;
   if (DR.mode === 'free') { if (DR.down) { const l = N[N.length - 1]; if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1.5 * drPx()) { N.push(q); drawSoon(); } } return; }
   if (DR.down) { // giữ chuột kéo: uốn cong theo chuột, tay kéo 2 phía đối xứng
@@ -2547,6 +2926,7 @@ $('cv').addEventListener('pointermove', e => {
 });
 const drUp = e => {
   if (PAN.on) { PAN.on = false; panCls(); return; }
+  if (DR.op) { opEnd(); return; }
   if (!DR.down || !DR.cur) return;
   DR.down = false; const P = DR.cur, q = P[P.length - 1];
   if (DR.mode === 'pts') { if (DR.closing) drFinish(true); else draw(); return; }
@@ -2558,13 +2938,25 @@ $('cv').addEventListener('mousedown', e => { if (e.button === 1 && VIEW.z > 1) e
 document.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key === ' ' && S.plan && VIEW.z > 1 && document.activeElement.tagName !== 'BUTTON') { e.preventDefault(); if (!PAN.space) { PAN.space = true; panCls(); } return; }
+  if (DR.op && (e.key === 'Shift' || e.key === 'Alt')) { e.preventDefault(); if (DR.op.q) opMove(DR.op.q, e.shiftKey, e.altKey); return; } // bấm Shift / Alt giữa chừng
+  const o = DR.cur || DR.op ? null : curSel();
+  if (o && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); delSel(); return; }
+  if (o && /^Arrow/.test(e.key)) {
+    e.preventDefault(); const d = e.shiftKey ? 10 : 1, b = objBox(o), a = [b[0], b[1]], q = [a[0] + (e.key === 'ArrowRight' ? d : e.key === 'ArrowLeft' ? -d : 0), a[1] + (e.key === 'ArrowDown' ? d : e.key === 'ArrowUp' ? -d : 0)];
+    DR.op = { t: 'move', a, org: cloneObj(o) }; opMove(q, false, false); opEnd(); return;
+  }
+  if (e.key === 'Escape' && DR.pick) { DR.pick = false; drHint(); return; }
+  if (e.key === 'Escape' && (DR.op || o)) { // huỷ thao tác kéo dở: trả hình về như cũ
+    if (DR.op && DR.op.org && curSel()) Object.assign(DR.sel, DR.op.org); else DR.sel = null;
+    drReset(); drHint(); draw(); return;
+  }
   if (!DR.mode) return;
   if (e.key === 'Alt') e.preventDefault(); // không nhảy lên thanh menu trình duyệt
   else if (e.key === 'Escape') { drReset(); draw(); }
   else if (e.key === 'Enter' && DR.cur) { e.preventDefault(); drFinish(false); }
   else if ((e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) && DR.cur && !DR.down) { e.preventDefault(); DR.cur.pop(); if (!DR.cur.length) drReset(); draw(); }
 });
-document.addEventListener('keyup', e => { if (e.key === ' ' && PAN.space) { PAN.space = false; panCls(); } else if (e.key === 'Alt' && DR.mode) e.preventDefault(); });
+document.addEventListener('keyup', e => { if (DR.op && DR.op.q && (e.key === 'Shift' || e.key === 'Alt')) opMove(DR.op.q, e.shiftKey, e.altKey); if (e.key === ' ' && PAN.space) { PAN.space = false; panCls(); } else if (e.key === 'Alt' && DR.mode) e.preventDefault(); });
 window.addEventListener('blur', () => { PAN.space = false; panCls(); });
 // phóng to / thu nhỏ: lăn chuột quanh con trỏ (màn hình hẹp, trang cuộn được thì cần giữ Ctrl)
 document.querySelector('.mat').addEventListener('wheel', e => {
@@ -2620,7 +3012,7 @@ function renderStats() {
   add('Chạy không', (plt.travel / 1000).toFixed(2) + ' m');
   if (pl.sheets.length > 1) pl.sheets.forEach((s, i) => {
     const b = document.createElement('button'); b.textContent = 'Tờ ' + (i + 1) + ' · ' + s.items.length + ' tem'; if (i === S.sheet) b.className = 'on';
-    b.onclick = () => { S.sheet = i; drReset(); renderStats(); draw(); }; tb.appendChild(b);
+    b.onclick = () => { S.sheet = i; DR.sel = null; drReset(); renderStats(); draw(); }; tb.appendChild(b);
   });
   drHint();
 }
@@ -2655,7 +3047,7 @@ async function run(force, retried) {
     const f0 = S.files[0];
     $('sizeInfo').innerHTML = '';
     $('sizeInfo').textContent = 'Tem: ' + f0.w.toFixed(1) + ' × ' + f0.h.toFixed(1) + ' mm' + (f0.dpi ? ' (DPI file ' + Math.round(f0.dpi) + ')' : ' (dùng DPI ' + p.srcDpi + ')') + (ws ? ' · ' + ws + ' file khác kích thước' : '');
-    showFiles(); renderStats(); draw();
+    showFiles(); renderStats(); draw(); drHint();
     const tot = S.plan ? S.plan.sheets.reduce((t, s) => t + s.items.length, 0) : 0;
     if (!S.plan) progress(0, 'Tem lớn hơn khổ cho phép.', 'err');
     else if (S.plan.sheets.length > 1) progress(0, 'Không đủ chỗ trên 1 tờ: cần ' + tot + ' tem, 1 tờ chỉ chứa ' + S.plan.cap + '. Đang chia ' + S.plan.sheets.length + ' tờ — giảm số lượng hoặc tăng khổ.', 'err');
@@ -2685,7 +3077,7 @@ function overlapMm2(sh) {
     const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys))), w = Math.min(W, Math.ceil(Math.max(...xs))) - x0, h = Math.min(H, Math.ceil(Math.max(...ys))) - y0;
     if (w <= 0 || h <= 0) continue;
     cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(x0, y0, w, h);
-    cx.setTransform(a, b, c, d, e + it.bx, g + it.by); cx.drawImage(f.thumb, G.P, G.P, f.w, f.h);
+    cx.setTransform(a, b, c, d, e + it.bx, g + it.by); paintArt(cx, f, G.P);
     const px = cx.getImageData(x0, y0, w, h).data;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] >= 64) { const q = (y0 + y) * W + x0 + x; if (used[q]) bad++; used[q] = 1; }
   }
@@ -2815,8 +3207,9 @@ function previewJPEG(sh) {
   for (const it of sh.items) {
     const f = S.files[it.fi], [a, b, cc, d, e, g] = mat(f, it.k);
     x.setTransform(k * a, k * b, k * cc, k * d, k * (e + it.bx), k * (g + it.by));
-    x.drawImage(f.thumb, S.geo.P, S.geo.P, f.w, f.h);
+    paintArt(x, f, S.geo.P);
   }
+  drawTexts(x, sh, k, 0, 0);
   return c.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
 }
 $('btnCorel').onclick = async () => {
