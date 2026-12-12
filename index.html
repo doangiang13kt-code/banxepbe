@@ -85,7 +85,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 #cv.drawing{cursor:crosshair;touch-action:none}
 #cv.pan{cursor:grab}
 #cv.panning{cursor:grabbing}
-#cv.hit{cursor:move}
+#cv.hit{cursor:move}#cv.hit.dup{cursor:copy}
 .drawbar label.lk{display:inline-flex;gap:5px;font-size:12px}
 .drawbar button,.propbar button{padding:5px 9px;font-size:12px}
 .drawbar{gap:6px}
@@ -2573,6 +2573,9 @@ function draw() {
         ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(px - tw / 2, py - 8 * u, tw, 16 * u); ctx.fillStyle = '#1a73e8'; ctx.fillText(txt, px, py);
       }
     }
+    if (DR.op && DR.op.ax) { // đường gióng khi giữ Shift dời thẳng
+      const b = objBox(pick), cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2; ctx.setLineDash([6 * u, 4 * u]); path(DR.op.ax === 'h' ? [[0, cy], [sh.W, cy]] : [[cx, 0], [cx, sh.H]], false); ctx.setLineDash([]);
+    }
     if (DR.op) { // số đo khi đang kéo
       const b = objBox(pick), t = isText(pick) ? 'Cao chữ ' + pick.size.toFixed(1) + ' mm' : b[2].toFixed(1) + ' × ' + b[3].toFixed(1) + ' mm';
       ctx.font = '600 ' + 12 * u + 'px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -2614,7 +2617,29 @@ function draw() {
 // vẽ bấm điểm: mỗi điểm neo là [x, y] kèm tay kéo cong .o (phía ra) và .i (phía vào), tính từ điểm neo, mm; không có tay kéo = góc nhọn
 // tmp = hình đang kéo vẽ, sel = nét vẽ/chữ đang chọn, op = thao tác kéo đang làm (new / move / size)
 const DR = { dir: 0, flip: false, pick: false, bf: -1, tmp: null, sel: null, op: null, seq: 0, mode: null, cur: null, hover: null, down: false, closing: false, near: false, start: null, t: 0 };
-const drReset = () => { DR.cur = DR.hover = DR.start = DR.tmp = DR.op = null; DR.down = DR.closing = DR.near = false; };
+const drReset = () => { DR.cur = DR.hover = DR.start = DR.tmp = DR.op = DR.q = null; DR.base = 0; DR.down = DR.closing = DR.near = false; };
+// Shift: điểm trên tia ngang / dọc / chéo 45° từ a, gần con trỏ q nhất và không ra khỏi tờ
+function snap45(a, q) {
+  const sh = curSheet(), t = Math.round(Math.atan2(q[1] - a[1], q[0] - a[0]) / (Math.PI / 4)), D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]][(t + 8) % 8];
+  let l = ((q[0] - a[0]) * D[0] + (q[1] - a[1]) * D[1]) / (D[0] * D[0] + D[1] * D[1]);
+  [sh.W, sh.H].forEach((m, i) => { if (D[i]) l = Math.min(l, D[i] > 0 ? m - a[i] : a[i]); });
+  return [a[0] + D[0] * l, a[1] + D[1] * l];
+}
+function penHover(q, shift) { // đoạn sắp vẽ của bút bấm điểm
+  const N = DR.cur; DR.q = q; DR.near = (N.length > 2 || (N.length > 1 && !!(N[0].o || N[1].o || N[1].i))) && Math.hypot(q[0] - N[0][0], q[1] - N[0][1]) < 8 * drPx();
+  DR.hover = shift && !DR.near ? snap45(N[N.length - 1], q) : q;
+}
+function freeMove(q, shift) { // vẽ tay; đang giữ Shift: từ chỗ bấm Shift kéo ra một đoạn thẳng
+  const N = DR.cur; DR.q = q;
+  if (shift) {
+    if (!DR.base) DR.base = N.length;
+    N.length = DR.base; const a = N[DR.base - 1], b = snap45(a, q), n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (2 * drPx())); // chia nhỏ để bước làm mượt không kéo lệch đoạn thẳng
+    for (let i = 1; i <= n; i++) N.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]);
+    return true;
+  }
+  DR.base = 0; const l = N[N.length - 1]; if (Math.hypot(q[0] - l[0], q[1] - l[1]) < 1.5 * drPx()) return false;
+  N.push(q); return true;
+}
 // các điểm neo → đường gấp khúc lệch không quá tol mm so với đường cong Bézier; đoạn không có tay kéo giữ 1 đoạn thẳng
 function penPath(N, closed, tol) {
   const P = [[N[0][0], N[0][1]]], m = closed ? N.length : N.length - 1;
@@ -2742,7 +2767,10 @@ const shapeOpts = () => ({ n: Math.round(num('pN', 5, 3, 60)), sharp: num('pShar
 const textOpts = () => ({ font: $('tFont').value, size: num('tSize', 10, 1, 1000), bold: $('tBold').checked, ital: $('tItal').checked, color: $('tColor').value, ang: num('tAng', 0, -360, 360), spot: $('tSpot').checked });
 function opMove(q, shift, alt) { // q = vị trí chuột (mm, trong tờ)
   const op = DR.op, sh = curSheet(); if (!op || !sh) return;
-  op.q = q; op.moved = true;
+  op.q = q; op.moved = true; op.ax = null;
+  if (op.dup && !op.src) { // Alt + kéo: hình gốc đứng yên, kéo bản sao
+    const c = op.src = DR.sel, n = cloneObj(c); delete n.gid; delete n.it; n.id = ++DR.seq; (isText(n) ? sh.texts : sh.extra).push(n); DR.sel = n;
+  }
   if (op.t === 'new') { // kéo từ góc này sang góc kia; Shift = vuông / tròn; Alt = vẽ từ tâm ra; ngôi sao luôn đều cánh
     const a = op.a, o = shapeOpts(), asp = DR.mode === 'star' ? starUnit(o.n, o.sharp).asp : DR.mode === 'tri' ? (shift ? 0 : triAsp(o)) : shift ? 1 : 0; // chân chống: giữ tỉ lệ mẫu, Shift = kéo tự do
     let w = Math.abs(q[0] - a[0]), h = Math.abs(q[1] - a[1]); const L = q[0] < a[0], T = q[1] < a[1];
@@ -2752,7 +2780,7 @@ function opMove(q, shift, alt) { // q = vị trí chuột (mm, trong tờ)
     rebuild(DR.tmp);
   } else if (op.t === 'move') {
     const o = DR.sel, b = objBox(op.org); let dx = q[0] - op.a[0], dy = q[1] - op.a[1];
-    if (shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } // Shift: dời thẳng ngang / dọc
+    if (shift) { if (Math.abs(dx) > Math.abs(dy)) { dy = 0; op.ax = 'h'; } else { dx = 0; op.ax = 'v'; } } // Shift: dời thẳng ngang / dọc
     if (isText(o)) { o.x = Math.min(sh.W, Math.max(0, op.org.x + dx)); o.y = Math.min(sh.H, Math.max(0, op.org.y + dy)); }
     else setBox(o, op.org, [Math.min(sh.W - b[2], Math.max(0, b[0] + dx)), Math.min(sh.H - b[3], Math.max(0, b[1] + dy)), b[2], b[3]]);
   } else if (op.t === 'size') {
@@ -2776,6 +2804,7 @@ function opEnd() {
     const e = DR.tmp; DR.tmp = null;
     if (e && e.shape.w >= 1 && e.shape.h >= 1) { e.id = ++DR.seq; (sh.extra || (sh.extra = [])).push(e); DR.sel = e; if ($('drLink').checked) linkObj(e); }
   }
+  if (op.src && (op.src.gid || $('drLink').checked)) linkObj(DR.sel); // bản sao của nét theo mẫu cũng áp theo mẫu
   if (op.t === 'new' || (op.moved && !isText(DR.sel))) drSheetChanged(); else { if (op.moved) commitLink(curSel()); drHint(); draw(); }
   if (op.focus) { $('tText').focus(); $('tText').select(); }
 }
@@ -2926,15 +2955,15 @@ function drHint() {
   for (const id in MODES) $(id).classList.toggle('on', DR.mode === MODES[id]);
   $('cv').classList.toggle('drawing', !!DR.mode); if (DR.mode) $('cv').classList.remove('hit');
   const sh = curSheet(), own = A => (A || []).filter(o => !o.gid).length, n = sh ? own(sh.extra) : 0, m = sh ? own(sh.texts) : 0, g = sh && S.links ? S.links.size : 0;
-  $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm = góc nhọn · bấm rồi giữ chuột kéo = đường cong (giữ Alt: bẻ riêng phía ra) · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Backspace = bỏ điểm cuối · Esc = huỷ. Giữ phím cách rồi kéo = dời tờ. '
-    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · thả gần điểm đầu = khép kín. '
+  $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm = góc nhọn · bấm rồi giữ chuột kéo = đường cong (giữ Alt: bẻ riêng phía ra) · Shift = đường thẳng ngang / dọc / chéo 45° · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Backspace = bỏ điểm cuối · Esc = huỷ. Giữ phím cách rồi kéo = dời tờ. '
+    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · Shift = đường thẳng ngang / dọc / chéo 45° · thả gần điểm đầu = khép kín. '
     : DR.mode === 'star' ? 'Giữ chuột kéo để vẽ ngôi sao · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'rect' ? 'Giữ chuột kéo để vẽ chữ nhật · Shift = hình vuông · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'ell' ? 'Giữ chuột kéo để vẽ elip · Shift = hình tròn · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền nằm dưới mọi hình, chỉ in màu ở lớp thường, không có Spot1, không làm đổi đường cắt và cách xếp. ')
     : DR.mode === 'tri' ? 'Giữ chuột kéo để vẽ chân chống theo tỉ lệ mẫu · Shift = kéo tự do · Alt = vẽ từ tâm ra. Chữ trên 2 cạnh luôn hiện và được in vào file TIF. '
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
-    : curSel() ? 'Kéo = dời · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
+    : curSel() ? 'Kéo = dời (Shift: thẳng ngang / dọc) · Alt + kéo = nhân bản · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
     : n + m + g ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' riêng trên tờ này (xếp lại sẽ mất). ' : '') + (g ? g + ' nét / chữ áp theo mẫu (xếp lại vẫn giữ).' : '');
   syncProps();
 }
@@ -3013,10 +3042,10 @@ $('cv').addEventListener('pointerdown', e => {
   if (e.button === 0 && !PAN.space && DR.mode !== 'pts' && DR.mode !== 'free') { // chọn / sửa, vẽ hình cơ bản, đặt chữ
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (DR.mode === 'bord') { e.preventDefault(); bordClick(drMm(e)); return; }
-    const q = drMm(e), h = hitHandle(drRaw(e)), o = h ? null : DR.mode && DR.mode !== 'text' ? null : hitObj(q);
+    const q = drMm(e), h = e.altKey && !DR.mode && hitObj(q) ? null : hitHandle(drRaw(e)), o = h ? null : DR.mode && DR.mode !== 'text' ? null : hitObj(q);
     let op = null;
     if (h) op = { t: 'size', h, a: [h[0], h[1]], off: [h[0] - drRaw(e)[0], h[1] - drRaw(e)[1]], org: cloneObj(DR.sel) };
-    else if (o) { DR.sel = o; DR.mode = null; op = { t: 'move', a: q, org: cloneObj(o) }; }
+    else if (o) { DR.sel = o; DR.mode = null; op = { t: 'move', a: q, org: cloneObj(o), dup: e.altKey }; }
     else if (DR.mode === 'text') op = { t: 'move', a: q, org: cloneObj(addText(q)), focus: true };
     else if (DR.mode) { DR.sel = null; op = { t: 'new', a: q }; }
     if (op) { e.preventDefault(); DR.op = op; DR.start = [e.clientX, e.clientY]; $('cv').setPointerCapture(e.pointerId); draw(); return; }
@@ -3031,12 +3060,13 @@ $('cv').addEventListener('pointerdown', e => {
   if (DR.mode === 'free') { DR.down = true; DR.cur = [q]; return; }
   const N = DR.cur || (DR.cur = []), last = N[N.length - 1], dt = e.timeStamp - DR.t, near = (a, px) => a && Math.hypot(q[0] - a[0], q[1] - a[1]) < px * drPx();
   DR.t = e.timeStamp; DR.start = [e.clientX, e.clientY];
-  if (near(last, 5) && N.length > 1 && dt < 400) { drFinish(false); return; } // bấm đúp: kết thúc đường hở
+  const same = DR.at && Math.hypot(e.clientX - DR.at[0], e.clientY - DR.at[1]) < 5; DR.at = DR.start; // giữ Shift thì điểm nằm lệch con trỏ, nên so cả chỗ bấm trước
+  if ((near(last, 5) || same) && N.length > 1 && dt < 400) { drFinish(false); return; } // bấm đúp: kết thúc đường hở
   DR.down = true; DR.hover = null;
   DR.outOnly = !!near(last, 5);
   if (DR.outOnly) last.o = null; // bấm lại điểm cuối: bỏ tay kéo phía ra, kéo tiếp để đổi hướng
   else if (near(N[0], 8) && (N.length > 2 || (N.length > 1 && (N[0].o || last.o || last.i)))) DR.closing = true; // bấm lại điểm đầu: khép kín khi thả chuột
-  else N.push(q);
+  else N.push(e.shiftKey && last ? snap45(last, q) : q);
   draw();
 });
 $('cv').addEventListener('pointermove', e => {
@@ -3046,17 +3076,17 @@ $('cv').addEventListener('pointermove', e => {
     if (DR.start && Math.hypot(e.clientX - DR.start[0], e.clientY - DR.start[1]) < 3) return; // rung tay khi bấm
     DR.start = null; const f = DR.op.off || [0, 0], r = drRaw(e); opMove(drIn([r[0] + f[0], r[1] + f[1]]), e.shiftKey, e.altKey); return;
   }
-  if (!DR.mode) { $('cv').classList.toggle('hit', !!(hitHandle(drRaw(e)) || hitObj(drMm(e)))); return; }
+  if (!DR.mode) { $('cv').classList.toggle('hit', !!(hitHandle(drRaw(e)) || hitObj(drMm(e)))); $('cv').classList.toggle('dup', e.altKey); return; }
   if (!DR.cur) return;
   const q = drMm(e), N = DR.cur;
-  if (DR.mode === 'free') { if (DR.down) { const l = N[N.length - 1]; if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1.5 * drPx()) { N.push(q); drawSoon(); } } return; }
+  if (DR.mode === 'free') { if (DR.down && freeMove(q, e.shiftKey)) drawSoon(); return; }
   if (DR.down) { // giữ chuột kéo: uốn cong theo chuột, tay kéo 2 phía đối xứng
     if (DR.start && Math.hypot(e.clientX - DR.start[0], e.clientY - DR.start[1]) < 4) return; // rung tay khi bấm
     DR.start = null;
-    const A = DR.closing ? N[0] : N[N.length - 1], r = drRaw(e), h = [r[0] - A[0], r[1] - A[1]];
+    const A = DR.closing ? N[0] : N[N.length - 1], r = e.shiftKey ? snap45(A, drMm(e)) : drRaw(e), h = [r[0] - A[0], r[1] - A[1]];
     if (DR.closing) A.i = [-h[0], -h[1]]; // khép kín: chỉ uốn đoạn cuối, đoạn đầu đã vẽ giữ nguyên
     else { A.o = h; if (!e.altKey && !DR.outOnly) A.i = [-h[0], -h[1]]; } // giữ Alt: chỉ đổi phía ra, phía vào đứng yên
-  } else { DR.hover = q; DR.near = (N.length > 2 || (N.length > 1 && !!(N[0].o || N[1].o || N[1].i))) && Math.hypot(q[0] - N[0][0], q[1] - N[0][1]) < 8 * drPx(); }
+  } else penHover(q, e.shiftKey);
   drawSoon();
 });
 const drUp = e => {
@@ -3065,15 +3095,20 @@ const drUp = e => {
   if (!DR.down || !DR.cur) return;
   DR.down = false; const P = DR.cur, q = P[P.length - 1];
   if (DR.mode === 'pts') { if (DR.closing) drFinish(true); else draw(); return; }
-  drFinish(P.length > 3 && Math.hypot(q[0] - P[0][0], q[1] - P[0][1]) < 12 * drPx());
+  drFinish(P.length > 3 && DR.base !== 1 && Math.hypot(q[0] - P[0][0], q[1] - P[0][1]) < 12 * drPx());
 };
 $('cv').addEventListener('pointerup', drUp);
 $('cv').addEventListener('pointercancel', drUp);
 $('cv').addEventListener('mousedown', e => { if (e.button === 1 && VIEW.z > 1) e.preventDefault(); }); // nút giữa: không bật cuộn tự động
+const shiftLive = on => { // bấm / nhả Shift khi chuột đứng yên
+  if (!DR.cur || !DR.q) return; if (DR.mode === 'free') { if (DR.down) freeMove(DR.q, on); } else if (!DR.down) penHover(DR.q, on); drawSoon();
+};
 document.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key === ' ' && S.plan && VIEW.z > 1 && document.activeElement.tagName !== 'BUTTON') { e.preventDefault(); if (!PAN.space) { PAN.space = true; panCls(); } return; }
   if (DR.op && (e.key === 'Shift' || e.key === 'Alt')) { e.preventDefault(); if (DR.op.q) opMove(DR.op.q, e.shiftKey, e.altKey); return; } // bấm Shift / Alt giữa chừng
+  if (e.key === 'Shift' && !e.repeat) shiftLive(true);
+  if (e.key === 'Alt' && curSheet()) e.preventDefault(); // không nhảy lên thanh menu trình duyệt
   const o = DR.cur || DR.op ? null : curSel();
   if (o && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); delSel(); return; }
   if (o && /^Arrow/.test(e.key)) {
@@ -3082,16 +3117,16 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && DR.pick) { DR.pick = false; drHint(); return; }
   if (e.key === 'Escape' && (DR.op || o)) { // huỷ thao tác kéo dở: trả hình về như cũ
-    if (DR.op && DR.op.org && curSel()) { Object.assign(DR.sel, DR.op.org); syncLink(DR.sel); } else DR.sel = null;
+    if (DR.op && DR.op.src) { const sh = curSheet(), c = DR.sel; if (isText(c)) sh.texts = sh.texts.filter(t => t !== c); else sh.extra = sh.extra.filter(t => t !== c); DR.sel = DR.op.src; } // bỏ bản sao đang kéo
+    else if (DR.op && DR.op.org && curSel()) { Object.assign(DR.sel, DR.op.org); syncLink(DR.sel); } else DR.sel = null;
     drReset(); drHint(); draw(); return;
   }
   if (!DR.mode) return;
-  if (e.key === 'Alt') e.preventDefault(); // không nhảy lên thanh menu trình duyệt
-  else if (e.key === 'Escape') { drReset(); draw(); }
+  if (e.key === 'Escape') { drReset(); draw(); }
   else if (e.key === 'Enter' && DR.cur) { e.preventDefault(); drFinish(false); }
   else if ((e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) && DR.cur && !DR.down) { e.preventDefault(); DR.cur.pop(); if (!DR.cur.length) drReset(); draw(); }
 });
-document.addEventListener('keyup', e => { if (DR.op && DR.op.q && (e.key === 'Shift' || e.key === 'Alt')) opMove(DR.op.q, e.shiftKey, e.altKey); if (e.key === ' ' && PAN.space) { PAN.space = false; panCls(); } else if (e.key === 'Alt' && DR.mode) e.preventDefault(); });
+document.addEventListener('keyup', e => { if (e.key === 'Shift') shiftLive(false); if (DR.op && DR.op.q && (e.key === 'Shift' || e.key === 'Alt')) opMove(DR.op.q, e.shiftKey, e.altKey); if (e.key === ' ' && PAN.space) { PAN.space = false; panCls(); } else if (e.key === 'Alt' && curSheet()) e.preventDefault(); });
 window.addEventListener('blur', () => { PAN.space = false; panCls(); });
 // phóng to / thu nhỏ: lăn chuột quanh con trỏ (màn hình hẹp, trang cuộn được thì cần giữ Ctrl)
 document.querySelector('.mat').addEventListener('wheel', e => {
