@@ -211,11 +211,13 @@ button:disabled{opacity:.5;cursor:not-allowed}
     </div>
     <div class="sec" id="optVai" style="padding:0;border:0" hidden>
       <label>Khoảng bo cắt vào trong tranh (mm)<input type="number" id="vaiIn" value="4" min="0" max="100" step="0.5"></label>
+      <label>Lỗ cách 2 mép bên (cm)<input type="number" id="vaiSide" value="2.5" min="0" max="50" step="0.1"></label>
+      <label>Lỗ cách mép trên (cm)<input type="number" id="vaiTop" value="3" min="0" max="50" step="0.1"></label>
       <label>Đo vị trí lỗ từ<select id="vaiRef">
         <option value="cut">Mép tranh sau khi cắt</option>
         <option value="file" selected>Mép file tải lên</option>
       </select></label>
-      <div class="note">Các tranh ghép sát nhau, dao cắt khung chữ nhật lùi vào trong mỗi cạnh đúng khoảng bo. Phía trên của file có 3 lỗ chữ nhật ngang 1,5 × dọc 1 cm cách đều nhau: 2 lỗ ngoài cách 2 mép bên 2,5 cm, cạnh trên của lỗ cách mép trên 3,5 cm, đo từ mép chọn ở ô trên. Tranh bị xoay khi xếp thì lỗ xoay theo.</div>
+      <div class="note">Các tranh ghép sát nhau, dao cắt khung chữ nhật lùi vào trong mỗi cạnh đúng khoảng bo. Phía trên của file có 3 lỗ chữ nhật ngang 1,5 × dọc 1 cm cách đều nhau. Khoảng cách đo từ mép chọn ở ô trên tới cạnh gần nhất của lỗ. Tranh bị xoay khi xếp thì lỗ xoay theo.</div>
     </div>
     <div class="sec" id="optTranh" style="padding:0;border:0" hidden>
       <label>Đường kính chấm (mm)<input type="number" id="dotD" value="6" min="1" max="30" step="0.5"></label>
@@ -1078,7 +1080,7 @@ function params() {
     spotVal: (h => /^[0-9a-f]{6}$/i.test(h) ? Math.round(0.299 * parseInt(h.slice(0, 2), 16) + 0.587 * parseInt(h.slice(2, 4), 16) + 0.114 * parseInt(h.slice(4), 16)) : 77)($('spotHex').value.trim().replace('#', ''))
   };
   p.vai = p.machine === 'vai'; // tranh vải: mọi thứ như máy Tranh, chỉ khác đường cắt và cách xếp
-  if (p.vai) Object.assign(p, { machine: 'tranh', shape: 'rect', off: 0, gap: 0, join: 0, holes: false, inset: Math.max(0, n('vaiIn')), vaiRef: $('vaiRef').value });
+  if (p.vai) Object.assign(p, { machine: 'tranh', shape: 'rect', off: 0, gap: 0, join: 0, holes: false, inset: Math.max(0, n('vaiIn')), vaiRef: $('vaiRef').value, vaiSide: Math.max(0, n('vaiSide')) * 10, vaiTop: Math.max(0, n('vaiTop')) * 10 });
   p.dotE = 0;
   if (p.machine === 'hbc' && p.mark) p.margin = Math.max(p.margin, PLUGIN.triTip + 3);
   if (p.machine === 'tranh') { // 4 chấm ở 4 góc khổ (mép chấm chạm mép file); hình cách chấm ≥ 1 mm
@@ -1112,11 +1114,11 @@ function remember(f, key, g) {
   m.set(key, { thumb: f.thumb, loops: g.loops, occ: g.occ, outer: f.ai ? f.ai.outer : null });
 }
 // tranh vải: lỗ treo ở phía trên của file (mm)
-const VAI = { n: 3, w: 15, h: 10, side: 25, top: 35 };
+const VAI = { n: 3, w: 15, h: 10 };
 const vaiCut = (f, P, p) => [P + p.inset, P + p.inset, P + f.w - p.inset, P + f.h - p.inset]; // khung cắt trong ô của file
 function vaiLoops(f, P, p) { // khung cắt + các lỗ, toạ độ ô của file; null = tranh quá nhỏ
   const box = (a, b, c, d) => [[a, b], [a, d], [c, d], [c, b]], C = vaiCut(f, P, p), R = p.vaiRef === 'file' ? [P, P, P + f.w, P + f.h] : C;
-  const x0 = R[0] + VAI.side, step = (R[2] - R[0] - 2 * VAI.side - VAI.w) / (VAI.n - 1), y = R[1] + VAI.top;
+  const x0 = R[0] + p.vaiSide, step = (R[2] - R[0] - 2 * p.vaiSide - VAI.w) / (VAI.n - 1), y = R[1] + p.vaiTop;
   if (step < VAI.w + 5 || x0 < C[0] + 3 || y < C[1] + 3 || y + VAI.h > C[3] - 5) return null; // các lỗ phải rời nhau và nằm gọn trong khung cắt
   return [box(...C), ...Array.from({ length: VAI.n }, (_, i) => box(x0 + i * step, y, x0 + i * step + VAI.w, y + VAI.h))];
 }
@@ -2611,6 +2613,7 @@ function zoomTo(z, cx, cy) { // phóng quanh điểm (cx, cy) trên màn hình; 
 function draw() {
   const cv = $('cv'), sh = S.plan && S.plan.sheets[S.sheet];
   const ctx = cv.getContext('2d');
+  if (sh && sh.items.some(it => !S.files[it.fi] || !S.files[it.fi].thumb)) return; // vừa đổi thư mục, chưa xếp xong: giữ hình cũ trên màn hình
   if (!sh) { cv.style.width = cv.style.height = ''; $('zPct').textContent = '100%'; cv.classList.remove('zoomed'); cv.width = 800; cv.height = 300; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 800, 300); ctx.fillStyle = '#666'; ctx.font = '16px sans-serif'; ctx.fillText(S.files.length ? 'Không xếp được — tem lớn hơn khổ?' : 'Chọn thư mục PNG để bắt đầu', 24, 40); return; }
   const p = params(), { w: vw, h: vh, s: vs } = layoutView(sh), dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1)), k = vs * dpr, X0 = VIEW.x, Y0 = VIEW.y;
   cv.width = Math.round(vw * dpr); cv.height = Math.round(vh * dpr); cv.style.width = vw + 'px'; cv.style.height = vh + 'px';
@@ -3314,7 +3317,7 @@ async function run(force, retried) {
       progress(0, 'LỖI: hình hoặc đường cắt chồng nhau (khoảng ' + ol + ' mm²), đã khoá xuất file. Chụp dòng này gửi lại: ' + d + ' · lưới ' + S.geo.pres.toFixed(3), 'err');
     }
     const tiny = p.vai && S.plan ? S.files.filter(f => !vaiLoops(f, S.geo.P, p)) : [];
-    if (tiny.length) progress(0, 'Tranh quá nhỏ, không đủ chỗ cho đường cắt và 3 lỗ: ' + tiny.slice(0, 5).map(f => f.name + ' (' + (f.w / 10).toFixed(1) + ' × ' + (f.h / 10).toFixed(1) + ' cm)').join(', ') + (tiny.length > 5 ? '…' : '') + '. Đã khoá xuất file: sửa kích thước ở mục 1 hoặc giảm khoảng bo.', 'err');
+    if (tiny.length) progress(0, 'Không đặt được 3 lỗ nằm gọn trong đường cắt: ' + tiny.slice(0, 5).map(f => f.name + ' (' + (f.w / 10).toFixed(1) + ' × ' + (f.h / 10).toFixed(1) + ' cm)').join(', ') + (tiny.length > 5 ? '…' : '') + '. Đã khoá xuất file: sửa khoảng bo và vị trí lỗ ở mục 4, hoặc kích thước tranh ở mục 1.', 'err');
     $('btnExport').disabled = $('btnCorel').disabled = !S.plan || bad || tiny.length > 0;
   } catch (e) { console.error(e); progress(0, 'Lỗi: ' + e.message, 'err'); }
   S.busy = false;
