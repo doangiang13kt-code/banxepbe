@@ -1083,22 +1083,29 @@ function remember(f, key, g) {
   if (!f.file) return;
   if (!GEO.has(f.file)) GEO.set(f.file, new Map());
   const m = GEO.get(f.file); if (m.size > 6) m.clear();
-  m.set(key, { thumb: f.thumb, bd: f.bd, loops: g.loops, occ: g.occ, outer: f.ai ? f.ai.outer : null });
+  m.set(key, { thumb: f.thumb, loops: g.loops, occ: g.occ, outer: f.ai ? f.ai.outer : null });
 }
-// độ rộng viền thật của file; chia vạch: 2 tem chung 1 đường cắt nên viền không được vượt qua đường cắt
-const bordWidth = (f, p) => f.ai || !f.bord ? 0 : p.shape === 'line' ? Math.min(f.bord.w, Math.max(0, p.off)) : f.bord.w;
-// đổi viền mà không phải xếp lại: chỉ khi viền cũ và mới đều nằm trong khoảng chừa sẵn quanh đường cắt. Trả về true nếu làm được
-async function quickBorder(L) {
-  const p = params(), G = S.geo, lim = Math.max(p.off, 0) + p.gap / 2 - 0.75, ok = w => p.shape === 'line' || (w <= lim && w + 1.5 <= G.P);
-  if (!G || !S.plan || S.busy || L.some(f => !f.thumb || !ok(f.ib) || !ok(bordWidth(f, p)))) return false;
-  for (const f of L) {
-    const b = bordWidth(f, p); if (b === f.ib) continue;
-    f.ib = b; f.bd = null; if (!b) continue;
-    const w = Math.round(f.BW / G.r), h = Math.round(f.BH / G.r), x = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
-    x.drawImage(f.thumb, G.P / G.r, G.P / G.r, f.iw / G.r, f.ih / G.r);
-    f.bd = borderPath(x.getImageData(0, 0, w, h).data, w, h, G.r, b);
+// nét viền của file, tính riêng từ ảnh gốc: không dính gì tới đường cắt và cách xếp
+function makeBorder(f, P, r) {
+  const b = f.ai || !f.bord ? 0 : f.bord.w, key = [b, P, r, f.iw, f.ih].join(); if (f.bdKey === key) return;
+  f.bdKey = key; f.bd = null; f.ib = b; if (!b || !f.thumb) return;
+  const A = b + 1.5, w = Math.ceil((f.iw + 2 * A) / r), h = Math.ceil((f.ih + 2 * A) / r), x = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  x.drawImage(f.thumb, A / r, A / r, f.iw / r, f.ih / r);
+  f.bd = new Path2D(); f.bd.addPath(borderPath(x.getImageData(0, 0, w, h).data, w, h, r, b), new DOMMatrix([1, 0, 0, 1, P - A, P - A]));
+}
+// lớp dưới cùng: tô viền của mọi hình trước khi vẽ hình nào. s = điểm ảnh / mm, (ox, oy) = góc trên trái khung vẽ (điểm ảnh)
+function paintBorders(ctx, sh, s, ox, oy) {
+  const L = sh.items.filter(it => S.files[it.fi].bd); if (!L.length) return;
+  const x0 = ox / s, y0 = oy / s, x1 = x0 + ctx.canvas.width / s, y1 = y0 + ctx.canvas.height / s;
+  const wide = L.some(it => S.files[it.fi].ib > S.geo.bl); // viền đủ rộng để chạm hình bên cạnh: tô thêm lượt 2, trong đường cắt của hình nào giữ màu viền của hình đó
+  for (let n = 0; n < (wide ? 2 : 1); n++) for (const it of L) {
+    const f = S.files[it.fi], e = f.ib + 1, [a, b, c, d, u, v] = mat(f, it.k);
+    if (it.ix1 + e < x0 || it.ix0 - e > x1 || it.iy1 + e < y0 || it.iy0 - e > y1) continue;
+    ctx.save();
+    if (n) { ctx.setTransform(s, 0, 0, s, -ox, -oy); ctx.beginPath(); for (const Q of it.paths) { Q.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); } ctx.clip('evenodd'); }
+    ctx.setTransform(s * a, s * b, s * c, s * d, s * (u + it.bx) - ox, s * (v + it.by) - oy);
+    ctx.fillStyle = bordColor(f); ctx.fill(f.bd, 'evenodd'); ctx.restore();
   }
-  return true;
 }
 /* ---------- viền màu quanh hình: f.bord = { w (mm), c (màu chọn), auto (tự lấy màu chính của hình) } ---------- */
 function borderPath(px, W, H, r, b) { // trả về nét viền (mm, toạ độ ô của file)
@@ -1128,11 +1135,6 @@ function mainColor(f) { // màu chiếm nhiều nhất trong hình; bỏ qua tr�
 }
 const hexOf = (...c) => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
 const bordColor = f => f.bord && !f.bord.auto && f.bord.c || mainColor(f);
-// tô viền rồi vẽ ảnh lên trên (ctx đã đặt theo ô của file, mm)
-function paintArt(ctx, f, P) {
-  if (f.bd) { ctx.fillStyle = bordColor(f); ctx.fill(f.bd, 'evenodd'); }
-  ctx.drawImage(f.thumb, P, P, f.iw, f.ih);
-}
 async function buildGeometry(p) {
   // kích thước thật (mm) của từng file
   for (const f of S.files) {
@@ -1144,9 +1146,9 @@ async function buildGeometry(p) {
     } else if (f.piece) { if (f.ktK) { f.w *= f.ktK; f.h *= f.ktK; } }
     else if (p.forceW > 0) { f.h = f.h * p.forceW / f.w; f.w = p.forceW; }
   }
-  for (const f of S.files) { f.iw = f.w; f.ih = f.h; f.ib = bordWidth(f, p); }
+  for (const f of S.files) { f.iw = f.w; f.ih = f.h; }
   const w = Math.max(...S.files.map(f => f.w)), h = Math.max(...S.files.map(f => f.h));
-  const q = p.gap / 2 + 1 + p.join / 2, P = Math.max(Math.max(p.off, 0) + q, Math.max(...S.files.map(f => f.ib)) + 1.5); // ô rộng thêm để phép nối khe không chạm mép lưới
+  const q = p.gap / 2 + 1 + p.join / 2, P = Math.max(p.off, 0) + q; // ô rộng thêm để phép nối khe không chạm mép lưới
   let r = 0.25; while (((w + 2 * P) / r) * ((h + 2 * P) / r) > 4e6) r *= 1.25;
   const fk = Math.max(1, Math.round(0.5 / r)), pres = fk * r;
   const cache = new Map();
@@ -1154,7 +1156,7 @@ async function buildGeometry(p) {
   const jobs = S.files.map(f => {
     const gwc = Math.ceil((f.w + 2 * P) / pres), ghc = Math.ceil((f.h + 2 * P) / pres), gw = gwc * fk, gh = ghc * fk;
     const bw = Math.max(1, Math.round(f.iw / r)), bh = Math.max(1, Math.round(f.ih / r));
-    const key = [f.piece || 0, bw, bh, gw, gh, P, r, p.off, p.gap, p.join, p.shape, p.tol, ALPHA_MIN, p.holes ? p.holeMin : 0, f.ib].join();
+    const key = [f.piece || 0, bw, bh, gw, gh, P, r, p.off, p.gap, p.join, p.shape, p.tol, ALPHA_MIN, p.holes ? p.holeMin : 0].join();
     const memo = f.file && GEO.get(f.file), hit = memo && memo.get(key);
     const bmp = hit ? null : (async () => createImageBitmap(await sourceOf(f), { resizeWidth: bw, resizeHeight: bh, resizeQuality: 'high' }))();
     if (bmp) bmp.catch(() => { }); // lỗi được báo khi chờ bên dưới
@@ -1165,13 +1167,12 @@ async function buildGeometry(p) {
     progress(i++ / S.files.length * 0.9, 'Tính đường cắt ' + f.name);
     await sleep();
     Object.assign(f, { gwc, ghc, BW: gw * r, BH: gh * r });
-    if (hit) { Object.assign(f, { thumb: hit.thumb, bd: hit.bd, loops: hit.loops, occ: hit.occ }); if (f.ai) f.ai.outer = hit.outer; continue; }
+    if (hit) { Object.assign(f, { thumb: hit.thumb, loops: hit.loops, occ: hit.occ }); if (f.ai) f.ai.outer = hit.outer; continue; }
     const cv = new OffscreenCanvas(gw, gh), cx = cv.getContext('2d', { willReadFrequently: true });
     const bmp = await bmpP;
-    f.thumb = bmp; f.bd = null;
+    f.thumb = bmp;
     cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, gw, gh); cx.drawImage(bmp, P / r, P / r, f.iw / r, f.ih / r);
     const N = gw * gh, m = new Uint8Array(N), px = cx.getImageData(0, 0, gw, gh).data;
-    if (f.ib > 0) f.bd = borderPath(px, gw, gh, r, f.ib); // viền chỉ để in: đường cắt vẫn tính theo hình gốc
     for (let k = 0; k < N; k++) m[k] = px[k * 4 + 3] >= ALPHA_MIN ? 1 : 0;
     let aiLoops = null; // nét cắt có sẵn trong file AI (đã co giãn theo cỡ in)
     if (f.ai) {
@@ -1266,7 +1267,7 @@ async function buildGeometry(p) {
       if (k >= gw) st.push(k - gw); if (k < N - gw) st.push(k + gw);
     }
     for (let k = 0; k < N; k++) if (!reach[k] && F[k] >= 0) F[k] = -0.5;
-    const loops = [], o = new Uint8Array(gwc * ghc), occLim = Math.max(Math.max(p.off, 0) + p.gap / 2, f.ib ? f.ib + 0.75 : 0); // viền rộng hơn đường cắt: chừa chỗ để viền 2 hình không đè nhau
+    const loops = [], o = new Uint8Array(gwc * ghc), occLim = Math.max(p.off, 0) + p.gap / 2;
     if (p.shape !== 'contour') {
       // đường bế vuông (và chia vạch): 1 hình chữ nhật bao toàn bộ hình, cách mép hình đúng khoảng bo
       let x0 = gw, y0 = gh, x1 = -1, y1 = -1;
@@ -1276,7 +1277,7 @@ async function buildGeometry(p) {
       const g2 = p.gap / 2;
       for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
         const u = x * r, v = y * r;
-        if ((u >= X0 - g2 && u <= X1 + g2 && v >= Y0 - g2 && v <= Y1 + g2) || sdf[y * gw + x] <= Math.max(g2, f.ib ? f.ib + 0.75 : 0)) o[((y / fk) | 0) * gwc + ((x / fk) | 0)] = 1;
+        if ((u >= X0 - g2 && u <= X1 + g2 && v >= Y0 - g2 && v <= Y1 + g2) || sdf[y * gw + x] <= g2) o[((y / fk) | 0) * gwc + ((x / fk) | 0)] = 1;
       }
     } else {
       for (let L of contours(F, gw, gh)) {
@@ -1298,10 +1299,11 @@ async function buildGeometry(p) {
     if (!aiLoops) cache.set(key, g);
     Object.assign(f, g); remember(f, gkey, g);
   }
+  for (const f of S.files) { f.bdKey = ''; makeBorder(f, P, r); }
   const f0 = S.files[0], same = S.files.every(f => f.gwc === f0.gwc && f.ghc === f0.ghc);
   let occ = null;
   if (same) { occ = new Uint8Array(f0.gwc * f0.ghc); for (const f of S.files) for (let k = 0; k < occ.length; k++) occ[k] |= f.occ[k]; }
-  return { w, h, P, q, r, pres, same, gwc: f0.gwc, ghc: f0.ghc, occ };
+  return { bl: Math.max(p.off, 0) + (p.shape === 'line' ? 0 : p.gap / 2), w, h, P, q, r, pres, same, gwc: f0.gwc, ghc: f0.ghc, occ };
 }
 
 /* ---------- xếp hình ---------- */
@@ -1870,8 +1872,7 @@ function finishSheet(G, p, items) {
     const f = S.files[it.fi];
     const c = it.cell; // chia vạch: ô cắt cao bằng cả hàng
     it.paths = c ? [[[c[0], c[1]], [c[0], c[3]], [c[2], c[3]], [c[2], c[1]]]] : f.loops.map(L => L.map(([u, v]) => { const [a, b] = rp(f, it.k, u, v); return [a + it.bx, b + it.by]; }));
-    const eb = f.ib ? Math.max(0, f.ib - p.off) : 0; // viền in rộng hơn đường cắt thì tính cả vào khổ
-    it.paths.forEach(L => L.forEach(([x, y]) => { ext(x - eb, y - eb); ext(x + eb, y + eb); }));
+    it.paths.forEach(L => L.forEach(([x, y]) => ext(x, y)));
     const cs = [[G.P, G.P], [G.P + f.w, G.P], [G.P, G.P + f.h], [G.P + f.w, G.P + f.h]].map(([u, v]) => rp(f, it.k, u, v));
     const xs = cs.map(c => c[0] + it.bx), ys = cs.map(c => c[1] + it.by);
     it.ix0 = Math.min(...xs); it.ix1 = Math.max(...xs); it.iy0 = Math.min(...ys); it.iy1 = Math.max(...ys);
@@ -2375,15 +2376,15 @@ async function buildTIF(sh, p, onp) {
   for (let y0 = 0; y0 < H; y0 += RPS) {
     const rows = Math.min(RPS, H - y0), top = y0 - X;
     for (const c of [cx, mcx, scx]) if (c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, EH); }
+    paintBorders(cx, sh, s, 0, top); // viền màu ở dưới cùng: chỉ in màu ở lớp thường, không có kênh Spot1
     for (const it of sh.items) {
-      const eb = S.files[it.fi].ib * s + 2; if (it.iy1 * s < top - eb || it.iy0 * s > top + EH + eb) continue;
+      if (it.iy1 * s < top - 2 || it.iy0 * s > top + EH + 2) continue;
       const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k);
       const T = [s * a, s * b, s * c, s * d, s * (e + it.bx), s * (g + it.by) - top];
       // đặt ảnh đúng lưới điểm ảnh, tỉ lệ 1:1 với ảnh đã thu sẵn: không nội suy lần 2 nên không bị nhoè (lệch tối đa nửa điểm ảnh)
       const I = G.P, ox = T[0] * I + T[2] * I + T[4], oy = T[1] * I + T[3] * I + T[5], dw = f.big.width / s, dh = f.big.height / s;
       T[4] += Math.round(ox) - ox; T[5] += Math.round(oy) - oy;
       cx.setTransform(...T);
-      if (f.bd) { cx.fillStyle = bordColor(f); cx.fill(f.bd, 'evenodd'); } // viền màu: chỉ in màu ở lớp thường, không có kênh Spot1
       cx.drawImage(f.big, I, I, dw, dh);
       if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, I, I, dw, dh); }
       else if (own) { mcx.setTransform(...T); mcx.drawImage(f.big, I, I, dw, dh); }
@@ -2525,13 +2526,13 @@ function draw() {
   const cs = 10; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#eceeed';
   for (let y = 0; y < cv.height; y += cs) for (let x = ((y / cs) & 1) * cs; x < cv.width; x += 2 * cs) ctx.fillRect(x, y, cs, cs);
   const G = S.geo;
+  paintBorders(ctx, sh, k, k * X0, k * Y0);
   ctx.imageSmoothingQuality = 'high';
   for (const it of sh.items) {
-    const f = S.files[it.fi], eb = f.ib;
-    if (it.bb[2] + eb < X0 || it.bb[3] + eb < Y0 || it.bb[0] - eb > X0 + vw / vs || it.bb[1] - eb > Y0 + vh / vs) continue; // ngoài phần đang xem
-    const [a, b, c, d, e, g] = mat(f, it.k);
+    if (it.bb[2] < X0 || it.bb[3] < Y0 || it.bb[0] > X0 + vw / vs || it.bb[1] > Y0 + vh / vs) continue; // ngoài phần đang xem
+    const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k);
     ctx.setTransform(k * a, k * b, k * c, k * d, k * (e + it.bx - X0), k * (g + it.by - Y0));
-    paintArt(ctx, f, G.P);
+    ctx.drawImage(f.thumb, G.P, G.P, f.w, f.h);
   }
   drawTexts(ctx, sh, k, k * X0, k * Y0);
   ctx.setTransform(k, 0, 0, k, -k * X0, -k * Y0);
@@ -2788,8 +2789,9 @@ function setBord(v) { // v: phần cần đổi { w } hoặc { c, auto }
     if (n.w !== o.w) geo = true;
     f.bord = n;
   }
-  if (!geo) { draw(); propValues(); return; } // chỉ đổi màu
-  quickBorder(L).then(ok => { if (ok) { showFiles(); draw(); } else recompute(true); propValues(); });
+  if (geo && S.geo && !S.busy) { for (const f of L) makeBorder(f, S.geo.P, S.geo.r); showFiles(); } // đang tính dở thì phần tính tự tạo viền khi xong
+  else if (geo) recompute(true);
+  draw(); propValues();
 }
 function bordClick(q) {
   const h = itemAt(q); if (!h) return;
@@ -2818,7 +2820,7 @@ function drHint() {
     : DR.mode === 'star' ? 'Giữ chuột kéo để vẽ ngôi sao · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'rect' ? 'Giữ chuột kéo để vẽ chữ nhật · Shift = hình vuông · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'ell' ? 'Giữ chuột kéo để vẽ elip · Shift = hình tròn · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
-    : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền chỉ in màu ở lớp thường, không có Spot1 và không làm đổi đường cắt. ')
+    : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền nằm dưới mọi hình, chỉ in màu ở lớp thường, không có Spot1, không làm đổi đường cắt và cách xếp. ')
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
     : curSel() ? 'Kéo = dời · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
     : n + m ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' trên tờ này (xếp lại sẽ mất).' : '');
@@ -3087,7 +3089,7 @@ function overlapMm2(sh) {
     const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys))), w = Math.min(W, Math.ceil(Math.max(...xs))) - x0, h = Math.min(H, Math.ceil(Math.max(...ys))) - y0;
     if (w <= 0 || h <= 0) continue;
     cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(x0, y0, w, h);
-    cx.setTransform(a, b, c, d, e + it.bx, g + it.by); paintArt(cx, f, G.P);
+    cx.setTransform(a, b, c, d, e + it.bx, g + it.by); cx.drawImage(f.thumb, G.P, G.P, f.w, f.h);
     const px = cx.getImageData(x0, y0, w, h).data;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] >= 64) { const q = (y0 + y) * W + x0 + x; if (used[q]) bad++; used[q] = 1; }
   }
@@ -3213,11 +3215,11 @@ $('corelAddr').addEventListener('change', () => { try { localStorage.setItem('co
 // ảnh xem trước đúng khổ tờ (4 điểm ảnh/mm ≈ 100 dpi), nền trắng, không có dấu (plugin tự thêm)
 function previewJPEG(sh) {
   const k = 4, c = new OffscreenCanvas(Math.round(sh.W * k), Math.round(sh.H * k)), x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high';
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; paintBorders(x, sh, k, 0, 0);
   for (const it of sh.items) {
     const f = S.files[it.fi], [a, b, cc, d, e, g] = mat(f, it.k);
     x.setTransform(k * a, k * b, k * cc, k * d, k * (e + it.bx), k * (g + it.by));
-    paintArt(x, f, S.geo.P);
+    x.drawImage(f.thumb, S.geo.P, S.geo.P, f.w, f.h);
   }
   drawTexts(x, sh, k, 0, 0);
   return c.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
