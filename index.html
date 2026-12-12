@@ -86,6 +86,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 #cv.pan{cursor:grab}
 #cv.panning{cursor:grabbing}
 #cv.hit{cursor:move}
+.drawbar label.lk{display:inline-flex;gap:5px;font-size:12px}
 .drawbar button,.propbar button{padding:5px 9px;font-size:12px}
 .drawbar{gap:6px}
 #drHint b{font-weight:600}
@@ -268,6 +269,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
     <button type="button" id="drTri" title="Tam giác làm chân chống: cạnh đứng dán vào sản phẩm, cạnh đáy tiếp đất dốc 2° để sản phẩm ngả nhẹ ra sau">◺ Chân chống</button>
     <button type="button" id="drText" title="Bấm lên tờ để đặt chữ; chữ được in cùng file TIF, không phải đường cắt">T Thêm chữ</button>
     <button type="button" id="drBord" title="Thêm viền màu in quanh từng hình; màu hút từ chính hình đó">◍ Viền màu</button>
+    <label class="chk lk" title="Bật: đường cắt hoặc chữ vẽ nằm trọn trong một tem sẽ tự có ở mọi tem cùng file. Vẽ ngoài tem thì giữ riêng"><input type="checkbox" id="drLink"> Áp cho mọi hình cùng mẫu</label>
     <button type="button" id="drUndo" title="Xoá nét vẽ hoặc chữ thêm sau cùng">Xoá cái cuối</button>
     <button type="button" id="drClear" title="Xoá mọi nét vẽ và chữ đã thêm trên tờ này">Xoá hết</button>
     <div class="zoom">
@@ -311,6 +313,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <label>Xoay (°)<input type="number" id="tAng" value="0" min="-360" max="360" step="15"></label>
       <label title="Tô kênh Spot1 dưới chữ như hình in. Bỏ tick: chữ chỉ in màu, không có Spot1"><input type="checkbox" id="tSpot" checked>Có kênh Spot1</label>
     </span>
+    <button type="button" id="pLink"></button>
     <button type="button" id="pDup">Nhân đôi</button>
     <button type="button" id="pDel">Xoá</button>
   </div>
@@ -324,7 +327,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 const SELF_HTML = '<!doctype html>\n' + document.documentElement.outerHTML;
 const $ = id => document.getElementById(id);
 const sleep = () => new Promise(r => setTimeout(r, 0));
-const S = { files: [], folder: '', dir: null, geo: null, plan: null, sheet: 0, busy: false, demo: false, dl: null };
+const S = { links: new Map(), files: [], folder: '', dir: null, geo: null, plan: null, sheet: 0, busy: false, demo: false, dl: null };
 
 /* ---------- đọc PNG ---------- */
 async function pngInfo(file) {
@@ -896,7 +899,7 @@ async function sourceOf(f, ppm) {
 async function setFiles(list, folder, dir) {
   const outName = new RegExp('^' + (folder || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(_\\d+)?\\.tiff?$', 'i'); // file TIF do app xuất lần trước
   const pngs = list.filter(f => isImg(f.name) && !outName.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }));
-  S.files = []; S.folder = folder || 'xep-be'; S.dir = dir || null; S.demo = false;
+  S.files = []; S.links = new Map(); S.folder = folder || 'xep-be'; S.dir = dir || null; S.demo = false;
   S.folderQty = qtyOf(S.folder);
   for (const f of pngs) {
     try {
@@ -2668,7 +2671,7 @@ function rebuild(e) {
     const nd = (px, py, i, o) => { const q = [px, py]; if (i) q.i = i; if (o) q.o = o; return q; };
     let N;
     if (g.t === 'tri') N = triPts(g);
-    else if (g.t === 'star') N = starUnit(g.n, g.sharp).P.map(q => [x + q[0] * w, y + q[1] * h]);
+    else if (g.t === 'star') N = starUnit(g.n, g.sharp).P.map(([a, b]) => { for (let i = 0; i < (g.dir || 0); i++) [a, b] = [1 - b, a]; return [x + a * w, y + b * h]; });
     else {
       const rx = g.t === 'ell' ? w / 2 : Math.min(g.r || 0, w / 2, h / 2), ry = g.t === 'ell' ? h / 2 : rx, a = rx * K, b = ry * K, X = x + w, Y = y + h;
       N = rx < 0.05 ? [[x, y], [X, y], [X, Y], [x, Y]] : [nd(x + rx, y, [-a, 0]), nd(X - rx, y, null, [a, 0]), nd(X, y + ry, [0, -b]), nd(X, Y - ry, null, [0, b]), nd(X - rx, Y, [a, 0]), nd(x + rx, Y, null, [-a, 0]), nd(x, Y - ry, [0, b]), nd(x, y + ry, null, [0, -b])];
@@ -2730,6 +2733,7 @@ function hitHandle(q) { const o = curSel(); if (!o) return null; return handlesO
 function hitObj(q) {
   const sh = curSheet(), o = curSel(); if (!sh) return null;
   for (const t of (sh.texts || []).slice().reverse()) if (inPoly(textCorners(t), q[0], q[1])) return t;
+  if (DR.mode === 'text') return null; // đang đặt chữ: chỉ chọn lại chữ có sẵn, không chọn đường cắt ở gần
   for (const e of (sh.extra || []).slice().reverse()) if (nearLine(e.pts, e.closed, q, 6 * drPx())) return e;
   return o && !isText(o) && o.closed && inPoly(o.pts, q[0], q[1]) ? o : null;
 }
@@ -2744,7 +2748,7 @@ function opMove(q, shift, alt) { // q = vị trí chuột (mm, trong tờ)
     let w = Math.abs(q[0] - a[0]), h = Math.abs(q[1] - a[1]); const L = q[0] < a[0], T = q[1] < a[1];
     const mw = alt ? Math.min(a[0], sh.W - a[0]) : L ? a[0] : sh.W - a[0], mh = alt ? Math.min(a[1], sh.H - a[1]) : T ? a[1] : sh.H - a[1];
     if (asp) { w = Math.max(w, h * asp); h = w / asp; const k = Math.min(1, mw / w, mh / h); w *= k; h *= k; } else { w = Math.min(w, mw); h = Math.min(h, mh); }
-    DR.tmp = { closed: true, pts: [], shape: { t: DR.mode, ...o, x: alt || L ? a[0] - w : a[0], y: alt || T ? a[1] - h : a[1], w: alt ? 2 * w : w, h: alt ? 2 * h : h } };
+    DR.tmp = { closed: true, pts: [], shape: { t: DR.mode, ...o, dir: DR.mode === 'tri' ? o.dir : 0, x: alt || L ? a[0] - w : a[0], y: alt || T ? a[1] - h : a[1], w: alt ? 2 * w : w, h: alt ? 2 * h : h } };
     rebuild(DR.tmp);
   } else if (op.t === 'move') {
     const o = DR.sel, b = objBox(op.org); let dx = q[0] - op.a[0], dy = q[1] - op.a[1];
@@ -2763,23 +2767,25 @@ function opMove(q, shift, alt) { // q = vị trí chuột (mm, trong tờ)
       setBox(o, op.org, [hx === 0.5 ? b[0] : hx ? fx : fx - w, hy === 0.5 ? b[1] : hy ? fy : fy - h, w, h]);
     }
   }
+  if (op.t !== 'new') syncLink(DR.sel); // kéo tới đâu các tem cùng mẫu theo tới đó
   propValues(); drawSoon();
 }
 function opEnd() {
   const op = DR.op, sh = curSheet(); DR.op = null; if (!op || !sh) { DR.tmp = null; return; }
   if (op.t === 'new') {
     const e = DR.tmp; DR.tmp = null;
-    if (e && e.shape.w >= 1 && e.shape.h >= 1) { e.id = ++DR.seq; (sh.extra || (sh.extra = [])).push(e); DR.sel = e; }
+    if (e && e.shape.w >= 1 && e.shape.h >= 1) { e.id = ++DR.seq; (sh.extra || (sh.extra = [])).push(e); DR.sel = e; if ($('drLink').checked) linkObj(e); }
   }
-  if (op.t === 'new' || (op.moved && !isText(DR.sel))) drSheetChanged(); else { drHint(); draw(); }
+  if (op.t === 'new' || (op.moved && !isText(DR.sel))) drSheetChanged(); else { if (op.moved) commitLink(curSel()); drHint(); draw(); }
   if (op.focus) { $('tText').focus(); $('tText').select(); }
 }
 function addText(q) {
   const sh = curSheet(), t = { id: ++DR.seq, x: q[0], y: q[1], text: 'Chữ mới', ...textOpts() };
-  (sh.texts || (sh.texts = [])).push(t); DR.sel = t; DR.mode = null; return t;
+  (sh.texts || (sh.texts = [])).push(t); DR.sel = t; DR.mode = null; if ($('drLink').checked) linkObj(t); return t;
 }
 function delSel() {
   const sh = curSheet(), o = curSel(); if (!o) return; DR.sel = null;
+  if (o.gid) { dropLink(o.gid); drSheetChanged(); return; }
   if (isText(o)) { sh.texts = sh.texts.filter(t => t !== o); drHint(); draw(); } else { sh.extra = sh.extra.filter(e => e !== o); drSheetChanged(); }
 }
 // hàng thông số: của thứ đang chọn, hoặc của hình/chữ sắp vẽ
@@ -2794,14 +2800,14 @@ function syncProps() {
   const o = curSel(), sh = curSheet(), any = sh && ((sh.extra || []).length || (sh.texts || []).length), kind = o ? (isText(o) ? 'text' : o.shape ? o.shape.t : 'line') : DR.mode;
   $('propBar').hidden = !sh || DR.mode === 'pts' || DR.mode === 'free' || (!DR.mode && !any);
   $('pText').hidden = kind !== 'text'; $('pBox').hidden = !kind || kind === 'text'; $('pStar').hidden = kind !== 'star'; $('pTri').hidden = kind !== 'tri'; $('pSample').hidden = !o; $('pRect').hidden = kind !== 'rect'; $('pBord').hidden = kind !== 'bord'; if (kind === 'bord') $('pBox').hidden = true;
-  $('pDup').hidden = $('pDel').hidden = !o; $('tText').disabled = !(o && kind === 'text');
+  $('pLink').hidden = $('pDup').hidden = $('pDel').hidden = !o; $('pLink').textContent = o && o.gid ? 'Chỉ giữ ở hình này' : 'Áp cho mọi hình cùng mẫu'; $('tText').disabled = !(o && kind === 'text');
   if (kind === 'text' && !o) $('tText').value = '';
   propValues();
 }
 function propChanged(id) { // sửa số / chữ ở hàng thông số → áp ngay vào thứ đang chọn
   const o = curSel(), sh = curSheet(); if (!o || !sh) return;
   if (isText(o)) {
-    Object.assign(o, textOpts()); o.text = $('tText').value; draw();
+    Object.assign(o, textOpts()); o.text = $('tText').value; commitLink(o); draw();
     if (id === 'tFont' || id === 'tBold' || id === 'tItal') loadFonts(sh).then(draw);
     return;
   }
@@ -2810,6 +2816,66 @@ function propChanged(id) { // sửa số / chữ ở hàng thông số → áp n
   if (id === 'pH') { h = num('pH', h, 1, sh.H); y = Math.min(sh.H - h, Math.max(0, y + (b[3] - h) / 2)); }
   if (o.shape) { const v = shapeOpts(); if (id === 'pR') o.shape.r = v.r; if (id === 'pTilt') o.shape.tilt = v.tilt; if (id === 'pN' || id === 'pSharp') { o.shape.n = v.n; o.shape.sharp = v.sharp; } }
   setBox(o, org, [x, y, w, h]); drSheetChanged();
+}
+/* ---------- nét vẽ / chữ áp cho mọi tem cùng mẫu ---------- */
+// S.links: mã nhóm → { f: file, w0: bề rộng ảnh lúc vẽ, obj: bản gốc tính theo góc ảnh (mm) }. Mỗi tem có 1 bản sao thật trên tờ (o.gid = mã nhóm, o.it = tem)
+const rotK = (k, [x, y]) => { for (let i = 0; i < k; i++) [x, y] = [-y, x]; return [x, y]; };
+function moveObj(o, k, z, t) { // bản sao của o: phóng z lần, xoay k × 90° quanh gốc rồi dời t
+  const c = cloneObj(o), V = q => rotK(k, [q[0] * z, q[1] * z]), M = q => { const v = V(q); return [v[0] + t[0], v[1] + t[1]]; };
+  if (isText(c)) { [c.x, c.y] = M([o.x, o.y]); c.size *= z; c.ang = ((c.ang + 90 * k + 540) % 360) - 180; return c; }
+  c.pts = o.pts.map(M);
+  if (o.nodes) c.nodes = o.nodes.map(q => Object.assign(M(q), { i: q.i && V(q.i), o: q.o && V(q.o) }));
+  if (o.shape) { const g = o.shape, a = M([g.x, g.y]), b = M([g.x + g.w, g.y + g.h]); Object.assign(c.shape, { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]), r: (g.r || 0) * z, dir: ((g.dir || 0) + k) % 4 }); }
+  return c;
+}
+const itemT = it => { const m = mat(S.files[it.fi], it.k), v = rotK(it.k, [S.geo.P, S.geo.P]); return [v[0] + m[4] + it.bx, v[1] + m[5] + it.by]; }; // vị trí góc ảnh của tem trên tờ
+const toLocal = (o, it) => { const k = (4 - it.k) % 4, t = rotK(k, itemT(it)); return moveObj(o, k, 1, [-t[0], -t[1]]); };
+const toItem = (L, it) => Object.assign(moveObj(L.obj, it.k, L.f.iw / L.w0, itemT(it)), { id: L.id, gid: L.gid, it });
+const inItem = (it, [x, y]) => x >= it.bb[0] && x <= it.bb[2] && y >= it.bb[1] && y <= it.bb[3] && it.paths.some(P => inPoly(P, x, y));
+function samples(o) { // các điểm để xét trong / ngoài tem; chữ xét theo tâm chữ
+  if (isText(o)) return [[o.x, o.y]];
+  const R = [], P = o.pts;
+  for (let i = o.closed ? 0 : 1; i < P.length; i++) { const a = P[(i || P.length) - 1], b = P[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2) || 1; for (let j = 0; j < n; j++) R.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]); }
+  R.push(P[P.length - 1]); return R;
+}
+const eachCopy = (gid, fn) => { if (S.plan) for (const sh of S.plan.sheets) for (const A of [sh.extra, sh.texts]) for (const c of A || []) if (c.gid === gid) fn(c); };
+const plansDirty = () => { if (S.plan) for (const sh of S.plan.sheets) { sh.extraVer = (sh.extraVer || 0) + 1; sh.plan = null; } };
+function spawn(L, keep) { // đặt bản sao lên mọi tem của file (trừ tem keep đã có sẵn)
+  const fi = S.files.indexOf(L.f); let n = 0;
+  for (const sh of S.plan.sheets) for (const it of sh.items) if (it.fi === fi) { n++; if (it !== keep) { const c = toItem(L, it); if (isText(c)) (sh.texts || (sh.texts = [])).push(c); else (sh.extra || (sh.extra = [])).push(c); } }
+  return n;
+}
+function linkObj(o) { // biến nét vẽ / chữ o trên tờ đang xem thành nét theo mẫu; trả về true nếu được
+  const sh = curSheet(), R = samples(o), area = it => (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]);
+  const it = sh.items.filter(q => R.every(p => inItem(q, p))).sort((a, b) => area(a) - area(b))[0];
+  if (!it) {
+    if (sh.items.some(q => R.some(p => inItem(q, p)))) log('Nét vẽ không nằm trọn trong một tem nên chỉ giữ riêng ở chỗ này, không áp cho các hình cùng mẫu.', 'warn');
+    else log('Vẽ ngoài tem: giữ riêng ở chỗ này.');
+    return false;
+  }
+  const f = S.files[it.fi], gid = ++DR.seq, L = { gid, id: o.id, f, w0: f.iw, obj: toLocal(o, it) };
+  S.links.set(gid, L); o.gid = gid; o.it = it; const n = spawn(L, it); plansDirty();
+  log('Đã áp cho ' + n + ' hình của mẫu ' + f.name + '.', 'ok'); return true;
+}
+function syncLink(o, keep) { // sửa 1 bản → các bản khác theo; keep = ghi lại làm bản gốc
+  const L = o && S.links.get(o.gid); if (!L) return;
+  const T = { ...L, w0: L.f.iw, obj: toLocal(o, o.it) };
+  eachCopy(o.gid, c => { if (c !== o) Object.assign(c, toItem(T, c.it)); });
+  if (keep) { L.obj = T.obj; L.w0 = T.w0; }
+}
+function commitLink(o) { // chốt sau khi sửa: đường cắt theo mẫu không được ra khỏi tem, nếu ra thì trả về chỗ cũ
+  const L = o && S.links.get(o.gid); if (!L) return;
+  if (!isText(o) && !samples(o).every(p => inItem(o.it, p))) { Object.assign(o, toItem(L, o.it)); log('Đường cắt áp theo mẫu phải nằm trọn trong tem, nên đã trả về vị trí cũ.', 'warn'); }
+  syncLink(o, true); if (!isText(o)) plansDirty();
+}
+function dropLink(gid, keep) { // bỏ nhóm; keep = bản được giữ lại làm nét riêng
+  if (!S.links.delete(gid) || !S.plan) return;
+  for (const sh of S.plan.sheets) { if (sh.extra) sh.extra = sh.extra.filter(c => c.gid !== gid || c === keep); if (sh.texts) sh.texts = sh.texts.filter(c => c.gid !== gid || c === keep); }
+  if (keep) { delete keep.gid; delete keep.it; }
+  plansDirty();
+}
+function respawnLinks() { // tờ vừa xếp lại: đặt lại các nét theo mẫu
+  for (const L of S.links.values()) if (S.files.includes(L.f)) spawn(L); else S.links.delete(L.gid);
 }
 /* ---------- chọn hình và chỉnh viền màu ---------- */
 function itemAt(q) { // tem dưới con trỏ và vị trí (0..1) trong ảnh của nó
@@ -2859,7 +2925,7 @@ function setMode(m) { DR.pick = false; const had = DR.mode; DR.mode = had === m 
 function drHint() {
   for (const id in MODES) $(id).classList.toggle('on', DR.mode === MODES[id]);
   $('cv').classList.toggle('drawing', !!DR.mode); if (DR.mode) $('cv').classList.remove('hit');
-  const sh = curSheet(), n = sh && sh.extra ? sh.extra.length : 0, m = sh && sh.texts ? sh.texts.length : 0;
+  const sh = curSheet(), own = A => (A || []).filter(o => !o.gid).length, n = sh ? own(sh.extra) : 0, m = sh ? own(sh.texts) : 0, g = sh && S.links ? S.links.size : 0;
   $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm = góc nhọn · bấm rồi giữ chuột kéo = đường cong (giữ Alt: bẻ riêng phía ra) · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Backspace = bỏ điểm cuối · Esc = huỷ. Giữ phím cách rồi kéo = dời tờ. '
     : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · thả gần điểm đầu = khép kín. '
     : DR.mode === 'star' ? 'Giữ chuột kéo để vẽ ngôi sao · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
@@ -2869,10 +2935,10 @@ function drHint() {
     : DR.mode === 'tri' ? 'Giữ chuột kéo để vẽ chân chống theo tỉ lệ mẫu · Shift = kéo tự do · Alt = vẽ từ tâm ra. Chữ trên 2 cạnh luôn hiện và được in vào file TIF. '
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
     : curSel() ? 'Kéo = dời · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
-    : n + m ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' trên tờ này (xếp lại sẽ mất).' : '');
+    : n + m + g ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' riêng trên tờ này (xếp lại sẽ mất). ' : '') + (g ? g + ' nét / chữ áp theo mẫu (xếp lại vẫn giữ).' : '');
   syncProps();
 }
-function drSheetChanged() { const sh = S.plan && S.plan.sheets[S.sheet]; if (sh) { sh.extraVer = (sh.extraVer || 0) + 1; sh.plan = null; } renderStats(); draw(); drHint(); }
+function drSheetChanged() { const sh = S.plan && S.plan.sheets[S.sheet]; commitLink(curSel()); if (sh) { sh.extraVer = (sh.extraVer || 0) + 1; sh.plan = null; } renderStats(); draw(); drHint(); }
 const drRaw = e => { const r = $('cv').getBoundingClientRect(); return [VIEW.x + (e.clientX - r.left) / VIEW.s, VIEW.y + (e.clientY - r.top) / VIEW.s]; };
 const drIn = ([x, y]) => { const sh = S.plan.sheets[S.sheet]; return [Math.min(sh.W, Math.max(0, x)), Math.min(sh.H, Math.max(0, y))]; }; // giữ trong tờ
 const drMm = e => drIn(drRaw(e));
@@ -2887,7 +2953,7 @@ function drFinish(closed) {
       for (let it = 0; it < 2; it++) P = P.map((q, i) => i === 0 || i === P.length - 1 ? q : [(P[i - 1][0] + 2 * q[0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * q[1] + P[i + 1][1]) / 4]);
       P = closed ? simplifyClosed(P, tol) : dpOpen(P, tol);
     }
-    if (P.length > (closed ? 2 : 1)) { e.pts = P; (sh.extra || (sh.extra = [])).push(e); }
+    if (P.length > (closed ? 2 : 1)) { e.pts = P; (sh.extra || (sh.extra = [])).push(e); if ($('drLink').checked) linkObj(e); }
   }
   drSheetChanged();
 }
@@ -2902,9 +2968,10 @@ $('drClear').onclick = () => { // bấm 2 lần mới xoá
   const sh = curSheet(), n = sh ? (sh.extra || []).length + (sh.texts || []).length : 0; drReset(); $('drClear').blur();
   if (!n) { clearIdle(); draw(); return; }
   if (!clearT) { $('drClear').textContent = 'Bấm lần nữa để xoá ' + n; clearT = setTimeout(clearIdle, 4000); return; }
-  clearIdle(); sh.extra = []; sh.texts = []; DR.sel = null; drSheetChanged();
+  clearIdle(); for (const g of new Set([...(sh.extra || []), ...(sh.texts || [])].map(o => o.gid).filter(Boolean))) dropLink(g); sh.extra = []; sh.texts = []; DR.sel = null; drSheetChanged();
 };
 $('pDel').onclick = delSel;
+$('pLink').onclick = () => { const o = curSel(); $('pLink').blur(); if (!o) return; if (o.gid) { dropLink(o.gid, o); log('Đã tách: chỉ còn giữ ở hình đang chọn.', 'ok'); } else linkObj(o); drSheetChanged(); };
 $('bFile').onchange = () => { DR.bf = +$('bFile').value; $('bFile').blur(); DR.pick = false; drHint(); };
 $('bW').addEventListener('change', () => { const v = parseFloat($('bW').value); if (isFinite(v)) setBord({ w: Math.min(30, Math.max(0, v)) }); });
 $('bColor').addEventListener('input', () => setBord({ c: $('bColor').value, auto: false }));
@@ -2913,8 +2980,9 @@ $('bAuto').onclick = () => { $('bAuto').blur(); DR.pick = false; setBord({ auto:
 $('bOff').onclick = () => { $('bOff').blur(); DR.pick = false; setBord({ w: 0 }); drHint(); };
 $('pDup').onclick = () => {
   const sh = curSheet(), o = curSel(); $('pDup').blur(); if (!o) return;
-  const c = cloneObj(o), [x, y, w, h] = objBox(o), dx = x + w + 5 <= sh.W ? 5 : -Math.min(5, x), dy = y + h + 5 <= sh.H ? 5 : -Math.min(5, y); c.id = ++DR.seq;
-  if (isText(c)) { c.x += dx; c.y += dy; sh.texts.push(c); DR.sel = c; drHint(); draw(); } else { setBox(c, cloneObj(o), [x + dx, y + dy, w, h]); sh.extra.push(c); DR.sel = c; drSheetChanged(); }
+  const was = !!o.gid, c = cloneObj(o); delete c.gid; delete c.it;
+  const [x, y, w, h] = objBox(o), dx = x + w + 5 <= sh.W ? 5 : -Math.min(5, x), dy = y + h + 5 <= sh.H ? 5 : -Math.min(5, y); c.id = ++DR.seq;
+  if (isText(c)) { c.x += dx; c.y += dy; sh.texts.push(c); DR.sel = c; if (was) linkObj(c); drHint(); draw(); } else { setBox(c, cloneObj(o), [x + dx, y + dy, w, h]); sh.extra.push(c); DR.sel = c; if (was) linkObj(c); drSheetChanged(); }
 };
 for (const id of ['pW', 'pH']) $(id).addEventListener('change', () => propChanged(id)); // đổi cỡ khi gõ xong, không nhảy theo từng chữ số
 function triBox(w, h) { // đổi khung chân chống đang chọn quanh tâm cũ, không cho tràn tờ
@@ -2927,7 +2995,7 @@ $('pFlip').onclick = () => { const g = selTri(); $('pFlip').blur(); if (g) { g.f
 $('pTurn').onclick = () => { const g = selTri(); $('pTurn').blur(); if (!g) { DR.dir = (DR.dir + 1) % 4; return; } g.dir = (g.dir + 1) % 4; if (triBox(g.h, g.w)) DR.dir = g.dir; else g.dir = (g.dir + 3) % 4; };
 $('pSample').onclick = () => { const g = selTri(); $('pSample').blur(); if (!g) return; const t = g.tilt; g.tilt = 2; if (!(g.dir % 2 ? triBox(TRI.h, TRI.w) : triBox(TRI.w, TRI.h))) g.tilt = t; };
 for (const id of ['pTilt', 'pN', 'pSharp', 'pR', 'tText', 'tFont', 'tSize', 'tBold', 'tItal', 'tColor', 'tAng', 'tSpot']) $(id).addEventListener('input', () => propChanged(id));
-$('tText').addEventListener('blur', () => { const sh = curSheet(), e = sh && (sh.texts || []).filter(t => !t.text.trim()); if (e && e.length) { sh.texts = sh.texts.filter(t => t.text.trim()); drHint(); draw(); } }); // chữ để trống thì bỏ
+$('tText').addEventListener('blur', () => { const sh = curSheet(), e = sh && (sh.texts || []).filter(t => !t.text.trim()); if (e && e.length) { for (const t of e) if (t.gid) dropLink(t.gid); sh.texts = sh.texts.filter(t => t.text.trim()); drHint(); draw(); } }); // chữ để trống thì bỏ
 const FONTS = ['Arial', 'Arial Black', 'Be Vietnam Pro', 'Barlow Condensed', 'Times New Roman', 'Tahoma', 'Verdana', 'Georgia', 'Segoe UI', 'Segoe Print', 'Segoe Script', 'Impact', 'Comic Sans MS', 'Courier New'];
 const fillFonts = L => { const v = $('tFont').value || 'Arial'; $('tFont').replaceChildren(...L.map(f => new Option(f, f))); $('tFont').value = L.includes(v) ? v : L[0]; };
 fillFonts(FONTS);
@@ -3014,7 +3082,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && DR.pick) { DR.pick = false; drHint(); return; }
   if (e.key === 'Escape' && (DR.op || o)) { // huỷ thao tác kéo dở: trả hình về như cũ
-    if (DR.op && DR.op.org && curSel()) Object.assign(DR.sel, DR.op.org); else DR.sel = null;
+    if (DR.op && DR.op.org && curSel()) { Object.assign(DR.sel, DR.op.org); syncLink(DR.sel); } else DR.sel = null;
     drReset(); drHint(); draw(); return;
   }
   if (!DR.mode) return;
@@ -3109,6 +3177,7 @@ async function run(force, retried) {
     }
     progress(0.95, 'Đang tìm cách xếp tối ưu…'); await sleep();
     S.plan = await planLayout(S.geo, p); S.sheet = Math.min(S.sheet, S.plan ? S.plan.sheets.length - 1 : 0);
+    if (S.plan) respawnLinks();
     if (S.plan) S.plan.sheets.forEach((sh, i, a) => sh.name = S.folder + (a.length > 1 ? '_' + (i + 1) : ''));
     const ws = S.files.filter(f => Math.abs(f.w - S.geo.w) > 0.5 || Math.abs(f.h - S.geo.h) > 0.5).length;
     const f0 = S.files[0];
