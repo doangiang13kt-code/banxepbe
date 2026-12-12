@@ -2424,6 +2424,7 @@ async function buildTIF(sh, p, onp) {
       const fpx = labelFont(kx, sh, s), cy = sh.labelY * s;
       if (cy + fpx > y0 && cy - fpx < y0 + rows) { kx.fillText(labelOf(sh), W / 2, cy - top); marked = true; }
     }
+    for (const g of triShapes(sh)) if ((g.y + g.h) * s > y0 && g.y * s < y0 + rows) { drawTriText(kx, g, s, 0, top); marked = true; }
     const kd = marked ? kx.getImageData(0, 0, W, EH).data : null;
     const out = new Uint8Array(W * rows * spp), aO = 4, sO = p.alpha ? 5 : 4;
     for (let y = 0; y < rows; y++) for (let x = 0; x < W; x++) {
@@ -2542,6 +2543,7 @@ function draw() {
     ctx.drawImage(f.thumb, G.P, G.P, f.w, f.h);
   }
   drawTexts(ctx, sh, k, k * X0, k * Y0);
+  for (const g of triShapes(sh).concat(DR.tmp && DR.tmp.shape.t === 'tri' ? [DR.tmp.shape] : [])) drawTriText(ctx, g, k, k * X0, k * Y0);
   ctx.setTransform(k, 0, 0, k, -k * X0, -k * Y0);
   const u = dpr / k; // 1 điểm ảnh màn hình tính bằng mm: nét và chấm giữ nguyên cỡ khi phóng to
   ctx.strokeStyle = '#e0157a'; ctx.lineWidth = u; ctx.lineJoin = 'round';
@@ -2559,14 +2561,13 @@ function draw() {
     ctx.save(); ctx.strokeStyle = '#1a73e8'; ctx.lineWidth = u; ctx.setLineDash([4 * u, 3 * u]);
     const B = isText(pick) ? textCorners(pick) : boxPts(objBox(pick)); path(B, true); ctx.setLineDash([]);
     if (!DR.tmp) for (const [x, y] of handlesOf(pick)) { const r = 3.5 * u; ctx.fillStyle = '#fff'; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); ctx.strokeRect(x - r, y - r, 2 * r, 2 * r); }
-    if (pick.shape && pick.shape.t === 'tri') {
-      const T = triPts(pick.shape), c = [(T[0][0] + T[1][0] + T[2][0]) / 3, (T[0][1] + T[1][1] + T[2][1]) / 3];
+    if (pick.shape && pick.shape.t === 'tri') { // số đo từng cạnh, đặt ở phần cạnh không có chữ
+      const T = triPts(pick.shape);
       ctx.font = '600 ' + 11 * u + 'px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      for (const [i, j, t] of [[0, 1, 'Dán '], [1, 2, 'Đất ']]) {
-        const mx = (T[i][0] + T[j][0]) / 2, my = (T[i][1] + T[j][1]) / 2, l = Math.hypot(c[0] - mx, c[1] - my) || 1, txt = t + Math.hypot(T[i][0] - T[j][0], T[i][1] - T[j][1]).toFixed(1) + ' mm', tw = ctx.measureText(txt).width + 8 * u;
-        if (Math.hypot(T[i][0] - T[j][0], T[i][1] - T[j][1]) < tw) continue; // hình hiện quá nhỏ: không ghi tên cạnh
-        const dx = (c[0] - mx) / l, dy = (c[1] - my) / l, k2 = Math.abs(dx) * tw / 2 + 10 * u, px = mx + dx * k2, py = my + dy * k2;
-        ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillRect(px - tw / 2, py - 8 * u, tw, 16 * u); ctx.fillStyle = '#1a73e8'; ctx.fillText(txt, px, py);
+      for (const [i, j] of [[1, 0], [1, 2], [2, 0]]) {
+        const l = Math.hypot(T[i][0] - T[j][0], T[i][1] - T[j][1]), txt = l.toFixed(1) + ' mm', tw = ctx.measureText(txt).width + 8 * u, at = i === 2 ? 0.5 : 0.8; if (l < 2.5 * tw) continue; // hình hiện quá nhỏ: không ghi
+        const px = T[i][0] + (T[j][0] - T[i][0]) * at, py = T[i][1] + (T[j][1] - T[i][1]) * at;
+        ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(px - tw / 2, py - 8 * u, tw, 16 * u); ctx.fillStyle = '#1a73e8'; ctx.fillText(txt, px, py);
       }
     }
     if (DR.op) { // số đo khi đang kéo
@@ -2644,6 +2645,20 @@ function triPts(g) {
     return [g.x + u, g.y + v];
   });
 }
+// chữ ghi trên 2 cạnh, vị trí / cỡ / chiều lấy theo file mẫu và co giãn theo hình; luôn hiện và được in (đen K100). [góc đầu, góc kia, chữ, tâm chữ nằm ở bao nhiêu phần cạnh, chân chữ cách cạnh (mm ở cỡ mẫu), đầu chữ quay vào trong?]
+const TRI_TEXT = [[1, 2, 'Cạnh tiếp đất', 0.406, 6, true], [1, 0, 'Cạnh dán vào sản phẩm', 0.36, 23.3, false]];
+function drawTriText(ctx, g, s, ox, oy) {
+  const T = triPts(g), odd = g.dir % 2, k = Math.min((odd ? g.h : g.w) / TRI.w, (odd ? g.w : g.h) / TRI.h), c = [(T[0][0] + T[1][0] + T[2][0]) / 3, (T[0][1] + T[1][1] + T[2][1]) / 3];
+  ctx.save(); ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.font = 17.5 * k * s + 'px Arial, sans-serif';
+  for (const [i, j, t, at, gap, inward] of TRI_TEXT) {
+    const dx = T[j][0] - T[i][0], dy = T[j][1] - T[i][1], l = Math.hypot(dx, dy) || 1; let nx = -dy / l, ny = dx / l; // pháp tuyến quay vào trong hình
+    if (nx * (c[0] - T[i][0]) + ny * (c[1] - T[i][1]) < 0) { nx = -nx; ny = -ny; }
+    const x = T[i][0] + dx * at + nx * gap * k, y = T[i][1] + dy * at + ny * gap * k, ux = inward ? nx : -nx, uy = inward ? ny : -ny; // (ux, uy) = hướng lên của chữ → chữ không bao giờ bị ngược gương
+    ctx.setTransform(-uy, ux, -ux, -uy, x * s - ox, y * s - oy); ctx.fillText(t, 0, 0);
+  }
+  ctx.restore();
+}
+const triShapes = sh => (sh.extra || []).filter(e => e.shape && e.shape.t === 'tri').map(e => e.shape);
 const triAsp = g => g.dir % 2 ? TRI.h / TRI.w : TRI.w / TRI.h;
 // dựng lại điểm cắt của một nét từ thông số hình (shape) hoặc từ các điểm neo của bút (nodes)
 function rebuild(e) {
@@ -2851,7 +2866,7 @@ function drHint() {
     : DR.mode === 'rect' ? 'Giữ chuột kéo để vẽ chữ nhật · Shift = hình vuông · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'ell' ? 'Giữ chuột kéo để vẽ elip · Shift = hình tròn · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền nằm dưới mọi hình, chỉ in màu ở lớp thường, không có Spot1, không làm đổi đường cắt và cách xếp. ')
-    : DR.mode === 'tri' ? 'Giữ chuột kéo để vẽ chân chống theo tỉ lệ mẫu · Shift = kéo tự do · Alt = vẽ từ tâm ra. Chữ Dán / Đất chỉ hiện khi xem, không in. '
+    : DR.mode === 'tri' ? 'Giữ chuột kéo để vẽ chân chống theo tỉ lệ mẫu · Shift = kéo tự do · Alt = vẽ từ tâm ra. Chữ trên 2 cạnh luôn hiện và được in vào file TIF. '
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
     : curSel() ? 'Kéo = dời · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
     : n + m ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' trên tờ này (xếp lại sẽ mất).' : '');
@@ -3261,7 +3276,7 @@ function previewJPEG(sh) {
     x.setTransform(k * a, k * b, k * cc, k * d, k * (e + it.bx), k * (g + it.by));
     x.drawImage(f.thumb, S.geo.P, S.geo.P, f.w, f.h);
   }
-  drawTexts(x, sh, k, 0, 0);
+  drawTexts(x, sh, k, 0, 0); for (const g of triShapes(sh)) drawTriText(x, g, k, 0, 0);
   return c.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
 }
 $('btnCorel').onclick = async () => {
