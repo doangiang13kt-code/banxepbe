@@ -327,6 +327,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <label>Xoay (°)<input type="number" id="tAng" value="0" min="-360" max="360" step="15"></label>
       <label title="Tô kênh Spot1 dưới chữ như hình in. Bỏ tick: chữ chỉ in màu, không có Spot1"><input type="checkbox" id="tSpot" checked>Có kênh Spot1</label>
     </span>
+    <label class="chk" id="pRepBox" title="Nét vẽ khép kín phủ ra ngoài đường cắt tự động thì máy cắt theo nét vẽ. Bỏ tick: cắt cả hai đường"><input type="checkbox" id="pRep" checked>Thay đường cắt cũ</label>
     <button type="button" id="pLink"></button>
     <button type="button" id="pDup">Nhân đôi</button>
     <button type="button" id="pDel">Xoá</button>
@@ -2088,7 +2089,7 @@ function cutPlan(sh, p) {
   const key = p.machine + p.origin + p.dotE + '|' + (sh.extraVer || 0);
   if (sh.plan && sh.plan.key === key) return sh.plan;
   const O = [p.origin[1] === 'r' ? sh.W - p.dotE : p.dotE, p.origin[0] === 'b' ? sh.H - p.dotE : p.dotE];
-  const bk = p.machine + p.origin + p.dotE, withEx = b => innerFirst(withExtra({ ...b, loops: b.loops.slice() }, sh, O), O);
+  const bk = p.machine + p.origin + p.dotE, withEx = b => innerFirst(withExtra(dropCovered(b, sh, O), sh, O), O);
   if (sh.base && sh.base.bk === bk) { sh.plan = withEx(sh.base); sh.plan.key = key; return sh.plan; } // chỉ nét vẽ thêm đổi: không tính lại thứ tự cắt các tem
   const items = sh.items.filter(it => it.paths.length), n = items.length;
   const C = items.map(it => [(it.bb[0] + it.bb[2]) / 2, (it.bb[1] + it.bb[3]) / 2]);
@@ -2144,7 +2145,7 @@ function cutPlan(sh, p) {
       while (rest.length) {
         let bi = 0, bj = 0, bd = Infinity;
         rest.forEach((L, li) => L.forEach(([x, y], j) => { const d = (x - cur[0]) ** 2 + (y - cur[1]) ** 2; if (d < bd) { bd = d; bi = li; bj = j; } }));
-        const L0 = rest.splice(bi, 1)[0], L = L0.slice(bj).concat(L0.slice(0, bj));
+        const L0 = rest.splice(bi, 1)[0], L = L0.slice(bj).concat(L0.slice(0, bj)); L.src = L0;
         travel += Math.sqrt(bd);
         for (let k = 0; k < L.length; k++) cut += dist(L[k], L[(k + 1) % L.length]);
         pts += L.length + 1; loops.push(L); cur = L[0];
@@ -2176,6 +2177,41 @@ function cutPlan(sh, p) {
   sh.plan = withEx(sh.base);
   sh.plan.key = key;
   return sh.plan;
+}
+/* ---------- nét vẽ khép kín phủ ra ngoài đường cắt tự động thì thay đường đó ---------- */
+const bbOf = P => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of P) { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } return b; };
+const bbIn = (a, b) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3], bbHit = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+function ringsCross(A, B, bA, bB) { // 2 vòng kín có cắt ngang nhau không
+  const near = (P, b) => { const R = []; for (let i = 0; i < P.length; i++) { const u = P[(i || P.length) - 1], v = P[i]; if (Math.min(u[0], v[0]) <= b[2] && Math.max(u[0], v[0]) >= b[0] && Math.min(u[1], v[1]) <= b[3] && Math.max(u[1], v[1]) >= b[1]) R.push([u, v]); } return R; };
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), SB = near(B, bA);
+  for (const [a, b] of near(A, bB)) for (const [c, d] of SB) if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true;
+  return false;
+}
+const covers = (P, bP, L, bL) => bbIn(bL, bP) && inPoly(P, L[0][0], L[0][1]) && !ringsCross(P, L, bP, bL); // P phủ kín L
+const tops = it => it.tops || (it.tops = it.paths.map(L => ({ L, bb: bbOf(L) })).filter((a, i, A) => !A.some((b, j) => j !== i && covers(b.L, b.bb, a.L, a.bb)))); // đường cắt ngoài cùng của tem (không kể lỗ và nét cắt bên trong)
+// { dead: các đường cắt tự động đã bị thay, by: nét vẽ → số tem nó phủ, n: số tem được thay, hit: số nét đè lên đường khác, out: số nét ra ngoài khung máy cắt }
+function coverOf(sh) {
+  const key = sh.extraVer || 0; if (sh.cov && sh.cov.key === key) return sh.cov;
+  const R = sh.cov = { key, dead: new Set(), by: new Map(), n: 0, hit: 0, out: 0, near: 0 }; if (sh.grid) return R; // chia vạch: đường cắt chung cả hàng, không thay riêng được
+  const E = (sh.extra || []).filter(e => e.closed && e.pts.length > 2 && !(e.shape && e.shape.t === 'tri')).map(e => ({ e, P: e.pts, bb: bbOf(e.pts) })), used = [];
+  for (const q of E) {
+    let n = 0, near = false; // near: trùm quá nửa đường cắt của tem nhưng còn hụt
+    for (const it of sh.items) { if (!bbHit(it.bb, q.bb)) continue; for (const t of tops(it)) if (!covers(q.P, q.bb, t.L, t.bb)) near = near || (t.L.filter(v => inPoly(q.P, v[0], v[1])).length > t.L.length / 2 && inPoly(q.P, (t.bb[0] + t.bb[2]) / 2, (t.bb[1] + t.bb[3]) / 2)); else { n++; if (!q.e.keep) { if (!R.dead.has(t.L)) R.n++; R.dead.add(t.L); } } }
+    if (near && !n && !q.e.keep) R.near++;
+    if (n) { R.by.set(q.e, n); if (!q.e.keep) used.push(q); }
+  }
+  const F = sh.mf || [0, 0, sh.W, sh.H];
+  used.forEach((q, i) => {
+    if (!bbIn(q.bb, F)) R.out++;
+    if (sh.items.some(it => bbHit(it.bb, q.bb) && tops(it).some(t => !R.dead.has(t.L) && bbHit(t.bb, q.bb) && ringsCross(q.P, t.L, q.bb, t.bb))) || used.some((o, j) => j !== i && bbHit(o.bb, q.bb) && ringsCross(q.P, o.P, q.bb, o.bb))) R.hit++;
+  });
+  return R;
+}
+function dropCovered(b, sh, O) { // thứ tự cắt sau khi bỏ các đường đã bị thay
+  const D = coverOf(sh).dead; if (!D.size) return { ...b, loops: b.loops.slice() };
+  const loops = b.loops.filter(L => !D.has(L.src)), d = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]); let cur = O, travel = 0, cut = 0, pts = 0;
+  for (const L of loops) { travel += d(cur, L[0]); for (let k = 0; k < L.length; k++) cut += d(L[k], L[(k + 1) % L.length]); pts += L.length + 1; cur = L[0]; }
+  return { ...b, loops, travel: travel + d(cur, O), cut, pts };
 }
 // vòng cắt nằm trong vòng khác (lỗ, hình xếp trong lỗ, nét cắt bên trong hình) phải cắt trước vòng bao nó,
 // để phần bên trong chưa bị rời ra khi dao đang cắt. Giữ nguyên thứ tự còn lại, tính lại quãng chạy không.
@@ -2637,8 +2673,9 @@ function draw() {
   const u = dpr / k; // 1 điểm ảnh màn hình tính bằng mm: nét và chấm giữ nguyên cỡ khi phóng to
   ctx.strokeStyle = '#e0157a'; ctx.lineWidth = u; ctx.lineJoin = 'round';
   ctx.beginPath();
+  const dead = coverOf(sh).dead;
   if (sh.grid) for (const L of cutPlan(sh, p).loops) { if (L.extra) continue; ctx.moveTo(L[0][0], L[0][1]); ctx.lineTo(L[1][0], L[1][1]); }
-  else for (const it of sh.items) for (const L of it.paths) { ctx.moveTo(L[0][0], L[0][1]); for (let i = 1; i < L.length; i++) ctx.lineTo(L[i][0], L[i][1]); ctx.closePath(); }
+  else for (const it of sh.items) for (const L of it.paths) { if (dead.has(L)) continue; ctx.moveTo(L[0][0], L[0][1]); for (let i = 1; i < L.length; i++) ctx.lineTo(L[i][0], L[i][1]); ctx.closePath(); }
   ctx.stroke();
   // đường cắt vẽ thêm bằng tay (cùng màu đường cắt, nét dày hơn chút) và nét đang vẽ dở (xanh)
   ctx.save(); ctx.lineWidth = 1.5 * u; ctx.lineCap = 'round';
@@ -2916,6 +2953,7 @@ function syncProps() {
   $('propBar').hidden = !sh || DR.mode === 'pts' || DR.mode === 'free' || (!DR.mode && !any);
   $('pText').hidden = kind !== 'text'; $('pBox').hidden = !kind || kind === 'text'; $('pStar').hidden = kind !== 'star'; $('pTri').hidden = kind !== 'tri'; $('pSample').hidden = !o; $('pRect').hidden = kind !== 'rect'; $('pBord').hidden = kind !== 'bord'; if (kind === 'bord') $('pBox').hidden = true;
   $('pLink').hidden = $('pDup').hidden = $('pDel').hidden = !o; $('pLink').textContent = o && o.gid ? 'Chỉ giữ ở hình này' : 'Áp cho mọi hình cùng mẫu'; $('tText').disabled = !(o && kind === 'text');
+  $('pRepBox').hidden = !(o && !isText(o) && coverOf(sh).by.get(o)); $('pRep').checked = !(o && o.keep);
   if (kind === 'text' && !o) $('tText').value = '';
   propValues();
 }
@@ -2946,6 +2984,7 @@ function moveObj(o, k, z, t) { // bản sao của o: phóng z lần, xoay k × 9
 const itemT = it => { const m = mat(S.files[it.fi], it.k), v = rotK(it.k, [S.geo.P, S.geo.P]); return [v[0] + m[4] + it.bx, v[1] + m[5] + it.by]; }; // vị trí góc ảnh của tem trên tờ
 const toLocal = (o, it) => { const k = (4 - it.k) % 4, t = rotK(k, itemT(it)); return moveObj(o, k, 1, [-t[0], -t[1]]); };
 const toItem = (L, it) => Object.assign(moveObj(L.obj, it.k, L.f.iw / L.w0, itemT(it)), { id: L.id, gid: L.gid, it });
+const wraps = (o, it) => { if (isText(o) || !o.closed) return false; const b = bbOf(o.pts), T = tops(it); return T.length > 0 && T.every(t => covers(o.pts, b, t.L, t.bb)); }; // nét khép kín phủ kín đường cắt của tem
 const inItem = (it, [x, y]) => x >= it.bb[0] && x <= it.bb[2] && y >= it.bb[1] && y <= it.bb[3] && it.paths.some(P => inPoly(P, x, y));
 function samples(o) { // các điểm để xét trong / ngoài tem; chữ xét theo tâm chữ
   if (isText(o)) return [[o.x, o.y]];
@@ -2962,8 +3001,9 @@ function spawn(L, keep) { // đặt bản sao lên mọi tem của file (trừ t
 }
 function linkObj(o) { // biến nét vẽ / chữ o trên tờ đang xem thành nét theo mẫu; trả về true nếu được
   const sh = curSheet(), R = samples(o), area = it => (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]);
-  const it = sh.items.filter(q => R.every(p => inItem(q, p))).sort((a, b) => area(a) - area(b))[0];
+  const W = sh.items.filter(q => wraps(o, q)), it = W.length === 1 ? W[0] : sh.items.filter(q => R.every(p => inItem(q, p))).sort((a, b) => area(a) - area(b))[0];
   if (!it) {
+    if (W.length > 1) { log('Nét vẽ phủ ' + W.length + ' tem nên chỉ giữ riêng ở chỗ này, không áp cho các hình cùng mẫu.', 'warn'); return false; }
     if (sh.items.some(q => R.some(p => inItem(q, p)))) log('Nét vẽ không nằm trọn trong một tem nên chỉ giữ riêng ở chỗ này, không áp cho các hình cùng mẫu.', 'warn');
     else log('Vẽ ngoài tem: giữ riêng ở chỗ này.');
     return false;
@@ -2980,7 +3020,7 @@ function syncLink(o, keep) { // sửa 1 bản → các bản khác theo; keep = 
 }
 function commitLink(o) { // chốt sau khi sửa: đường cắt theo mẫu không được ra khỏi tem, nếu ra thì trả về chỗ cũ
   const L = o && S.links.get(o.gid); if (!L) return;
-  if (!isText(o) && !samples(o).every(p => inItem(o.it, p))) { Object.assign(o, toItem(L, o.it)); log('Đường cắt áp theo mẫu phải nằm trọn trong tem, nên đã trả về vị trí cũ.', 'warn'); }
+  if (!isText(o) && !wraps(o, o.it) && !samples(o).every(p => inItem(o.it, p))) { Object.assign(o, toItem(L, o.it)); log('Đường cắt áp theo mẫu phải nằm trọn trong tem hoặc phủ kín ra ngoài tem, nên đã trả về vị trí cũ.', 'warn'); }
   syncLink(o, true); if (!isText(o)) plansDirty();
 }
 function dropLink(gid, keep) { // bỏ nhóm; keep = bản được giữ lại làm nét riêng
@@ -3050,7 +3090,11 @@ function drHint() {
     : DR.mode === 'tri' ? 'Giữ chuột kéo để vẽ chân chống theo tỉ lệ mẫu · Shift = kéo tự do · Alt = vẽ từ tâm ra. Chữ trên 2 cạnh luôn hiện và được in vào file TIF. '
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
     : curSel() ? 'Kéo = dời (Shift: thẳng ngang / dọc) · Alt + kéo = nhân bản · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
-    : n + m + g ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' riêng trên tờ này (xếp lại sẽ mất). ' : '') + (g ? g + ' nét / chữ áp theo mẫu (xếp lại vẫn giữ).' : '');
+    : n + m + g ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' riêng trên tờ này (xếp lại sẽ mất). ' : '') + (g ? g + ' nét / chữ áp theo mẫu (xếp lại vẫn giữ). ' : '');
+  const C = sh && coverOf(sh); if (C && (C.n || C.near)) {
+    const b = document.createElement('b'), bad = (C.near ? ' Có ' + C.near + ' nét chưa phủ kín hết đường cắt cũ nên máy vẫn cắt cả hai.' : '') + (C.hit ? ' Có ' + C.hit + ' nét đè lên đường cắt bên cạnh.' : '') + (C.out ? ' Có ' + C.out + ' nét ra ngoài ' + (sh.mf ? 'khung dấu định vị, phần đó máy không cắt đúng.' : 'mép tờ.') : '');
+    b.className = bad ? 'err' : 'ok'; b.textContent = (C.n ? 'Cắt theo nét vẽ, đã bỏ đường cắt cũ của ' + C.n + ' tem.' : '') + bad; $('drHint').append(b);
+  }
   syncProps();
 }
 function drSheetChanged() { const sh = S.plan && S.plan.sheets[S.sheet]; commitLink(curSel()); if (sh) { sh.extraVer = (sh.extraVer || 0) + 1; sh.plan = null; } renderStats(); draw(); drHint(); }
@@ -3086,6 +3130,7 @@ $('drClear').onclick = () => { // bấm 2 lần mới xoá
   clearIdle(); for (const g of new Set([...(sh.extra || []), ...(sh.texts || [])].map(o => o.gid).filter(Boolean))) dropLink(g); sh.extra = []; sh.texts = []; DR.sel = null; drSheetChanged();
 };
 $('pDel').onclick = delSel;
+$('pRep').onchange = () => { const o = curSel(); $('pRep').blur(); if (!o) return; o.keep = !$('pRep').checked; drSheetChanged(); };
 $('pLink').onclick = () => { const o = curSel(); $('pLink').blur(); if (!o) return; if (o.gid) { dropLink(o.gid, o); log('Đã tách: chỉ còn giữ ở hình đang chọn.', 'ok'); } else linkObj(o); drSheetChanged(); };
 $('bFile').onchange = () => { DR.bf = +$('bFile').value; $('bFile').blur(); DR.pick = false; drHint(); };
 $('bW').addEventListener('change', () => { const v = parseFloat($('bW').value); if (isFinite(v)) setBord({ w: Math.min(30, Math.max(0, v)) }); });
