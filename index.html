@@ -2348,9 +2348,9 @@ async function buildTIF(sh, p, onp) {
   // kênh Spot1 = phần hình thu vào R px (đĩa tròn, như Select > Modify > Contract của Photoshop), chỗ hẹp giữ nguyên;
   // file có sẵn kênh Spot1 thì chép kênh đó. Dải vẽ dư X hàng trên/dưới để phép co/giãn ở mép dải vẫn đúng
   const R = spot ? Math.max(0, Math.round(p.spotShrink)) : 0, X = R > 0 ? 2 * (R + 1) : 0, EH = RPS + 2 * X;
-  const own = spot && (sh.items.some(it => S.files[it.fi].spotSrc) || (sh.texts || []).some(t => !t.spot)); // cần lớp riêng để biết chỗ nào tự tô Spot1
+  const own = spot && (sh.items.some(it => S.files[it.fi].spotSrc || S.files[it.fi].bd) || (sh.texts || []).some(t => !t.spot)); // cần lớp riêng để biết chỗ nào tự tô Spot1
   const mk = () => { const c = new OffscreenCanvas(W, EH).getContext('2d', { willReadFrequently: true }); c.imageSmoothingQuality = 'high'; return c; };
-  const cx = mk(), mcx = own ? mk() : null, scx = own ? mk() : null, icx = spot && sh.items.some(it => S.files[it.fi].spotSrc && S.files[it.fi].bd) ? mk() : null; // icx: ảnh có Spot1 sẵn kèm viền → chỉ viền được tự tô; // ảnh / vùng hình cần tự tính / kênh Spot1 có sẵn
+  const cx = mk(), mcx = own ? mk() : null, scx = own ? mk() : null; // ảnh / vùng hình cần tự tính / kênh Spot1 có sẵn
   const G = S.geo, parts = [new Uint8Array(8)], offs = [], cnts = [], cm = [0, 0, 0, 0];
   let kcx = null;
   let pos = 8;
@@ -2364,7 +2364,7 @@ async function buildTIF(sh, p, onp) {
   }
   for (let y0 = 0; y0 < H; y0 += RPS) {
     const rows = Math.min(RPS, H - y0), top = y0 - X;
-    for (const c of [cx, mcx, scx, icx]) if (c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, EH); }
+    for (const c of [cx, mcx, scx]) if (c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, EH); }
     for (const it of sh.items) {
       if (it.iy1 * s < top - 2 || it.iy0 * s > top + EH + 2) continue;
       const f = S.files[it.fi], [a, b, c, d, e, g] = mat(f, it.k);
@@ -2373,9 +2373,9 @@ async function buildTIF(sh, p, onp) {
       const I = G.P + f.ib, ox = T[0] * I + T[2] * I + T[4], oy = T[1] * I + T[3] * I + T[5], dw = f.big.width / s, dh = f.big.height / s;
       T[4] += Math.round(ox) - ox; T[5] += Math.round(oy) - oy;
       cx.setTransform(...T);
-      if (f.bd) { cx.fillStyle = bordColor(f); cx.fill(f.bd, 'evenodd'); if (own) { mcx.setTransform(...T); mcx.fill(f.bd, 'evenodd'); } } // viền màu nằm dưới ảnh, Spot1 tự tô
+      if (f.bd) { cx.fillStyle = bordColor(f); cx.fill(f.bd, 'evenodd'); } // viền màu: chỉ in màu ở lớp thường, không có kênh Spot1
       cx.drawImage(f.big, I, I, dw, dh);
-      if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, I, I, dw, dh); if (f.bd) { icx.setTransform(...T); icx.drawImage(f.big, I, I, dw, dh); } }
+      if (own && f.spotBig) { scx.setTransform(...T); scx.drawImage(f.spotBig, I, I, dw, dh); }
       else if (own) { mcx.setTransform(...T); mcx.drawImage(f.big, I, I, dw, dh); }
     }
     drawTexts(cx, sh, s, 0, top); if (own) drawTexts(mcx, sh, s, 0, top, t => t.spot); // chữ thêm trên tờ: in màu, kèm Spot1 nếu chọn
@@ -2384,7 +2384,6 @@ async function buildTIF(sh, p, onp) {
       const src = mcx ? mcx.getImageData(0, 0, W, EH).data : px, M = new Uint8Array(W * EH);
       for (let k = 0; k < M.length; k++) M[k] = src[k * 4 + 3] >= ALPHA_MIN ? 1 : 0;
       fill = shrinkKeepThin(M, W, EH, R);
-      if (icx) { const im = icx.getImageData(0, 0, W, EH).data; for (let k = 0; k < fill.length; k++) if (im[k * 4 + 3] >= ALPHA_MIN) fill[k] = 0; } // trong ảnh: giữ đúng kênh Spot1 của file
       if (scx) sd = scx.getImageData(0, 0, W, EH).data; // kênh có sẵn: alpha = lượng mực
     }
     // dấu định vị / chấm tròn / tên file vẽ trên lớp riêng: không bị tô kênh Spot và in đen thuần K100
@@ -2774,7 +2773,7 @@ function setBord(v) { // v: phần cần đổi { w } hoặc { c, auto }
   if (!L.length) { log('File AI/PDF giữ nguyên đường cắt có sẵn nên không thêm viền được.', 'warn'); return; }
   for (const f of L) {
     const o = f.bord || { w: 0, c: '', auto: true }, n = { ...o, ...v };
-    if (v.w === undefined && !n.w) n.w = 2; // chọn màu khi chưa có viền: mặc định viền 2 mm
+    if (v.w === undefined && !n.w) n.w = 4; // chọn màu khi chưa có viền: mặc định viền 4 mm
     if (n.w !== o.w) geo = true;
     f.bord = n;
   }
@@ -2808,7 +2807,7 @@ function drHint() {
     : DR.mode === 'star' ? 'Giữ chuột kéo để vẽ ngôi sao · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'rect' ? 'Giữ chuột kéo để vẽ chữ nhật · Shift = hình vuông · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'ell' ? 'Giữ chuột kéo để vẽ elip · Shift = hình tròn · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
-    : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền được in, đường cắt tự lùi ra ngoài viền. Đổi độ dày thì app xếp lại tờ. ')
+    : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền in màu ở lớp thường, không có Spot1; đường cắt tính từ mép ngoài viền. Đổi độ dày thì app xếp lại tờ. ')
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
     : curSel() ? 'Kéo = dời · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
     : n + m ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' trên tờ này (xếp lại sẽ mất).' : '');
