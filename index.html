@@ -131,10 +131,14 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <button class="pri" id="btnDir">Chọn thư mục ảnh</button>
     </div>
     <input type="file" id="inDir" webkitdirectory directory multiple hidden>
-    <div class="drop" id="drop">hoặc kéo thả thư mục vào đây</div>
+    <div class="drop" id="drop">hoặc kéo thả thư mục vào đây · thả file lẻ = thêm vào danh sách</div>
     <div class="note">Nhận file PNG, TIF và AI/PDF có sẵn đường cắt (AI phải lưu kèm PDF; file AI giữ nguyên đường cắt của file, không dùng chế độ cắt bên dưới). Tên file: <b>_SL2</b> = số lượng, <b>_KTDOC120cm</b> = cao 120 cm, <b>_KTNGANG60cm</b> = ngang 60 cm. File TIF có sẵn kênh Spot1 thì giữ nguyên kênh đó.</div>
     <div>Thư mục: <span class="folder" id="folderName">—</span></div>
     <div class="files" id="fileList">Chưa có file</div>
+    <div class="row"><button type="button" id="btnAdd">+ Thêm file lẻ từ thư mục khác</button></div>
+    <input type="file" id="inAdd" accept=".png,.tif,.tiff,.ai,.pdf" multiple hidden>
+    <div class="note warn" id="addMsg" hidden></div>
+    <label class="chk"><input type="checkbox" id="scaleAll"> Đổi cỡ 1 hình thì mọi hình đổi theo cùng tỉ lệ</label>
     <label>DPI ảnh (khi PNG không ghi DPI)<input type="number" id="srcDpi" value="300" min="30" max="2400"></label>
     <label>Ép chiều rộng tem (mm, 0 = tự động)<input type="number" id="forceW" value="0" min="0" step="0.1"></label>
     <div class="note" id="sizeInfo"></div>
@@ -377,15 +381,25 @@ function showFiles() {
   $('copies').disabled = !!S.folderQty;
   $('copiesNote').textContent = (S.folderQty ? 'Tên thư mục có _SL' + S.folderQty + ': in ' + S.folderQty + ' lượt.' : 'Tên thư mục không có _SL: số lượt lấy ở ô trên.') + ' Mỗi lượt, file có _SL riêng in theo số của file, file khác in 1 bản.';
   const box = $('fileList');
-  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // đang gõ: không dựng lại ô
-  box.textContent = S.files.length ? '' : 'Không có file PNG trong thư mục';
-  const mm = v => +v.toFixed(1), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+  const mm = v => +v.toFixed(1), sizeOf = f => { const w = f.ovW || f.iw || f.pw / (f.dpi || p.srcDpi) * 25.4; return [w, w * f.ph / f.pw]; };
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && box.of === S.files) { // đang gõ: không dựng lại ô, chỉ cập nhật số ở các ô chưa bị sửa
+    for (const e of box.querySelectorAll('input')) {
+      const f = S.files[+e.dataset.i], k = e.dataset.k, v = String(k === 'qty' ? f.qty || 1 : mm(sizeOf(f)[k === 'w' ? 0 : 1]));
+      if (e.value === e.dataset.v && e.value !== v) e.value = e.dataset.v = v;
+    }
+    return;
+  }
+  if (box.down && box.of === S.files) return; // đang bấm giữ chuột trong danh sách: nhả chuột mới dựng lại, kẻo mất cú bấm
+  box.of = S.files;
+  box.textContent = S.files.length ? '' : 'Chưa có file nào';
+  const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   S.files.forEach((f, i) => {
-    const w = f.iw || f.pw / (f.dpi || p.srcDpi) * 25.4, h = f.ih || w * f.ph / f.pw, eff = f.ai ? Math.round(f.ai.imgDpi * f.ai.wmm / w) || 1e9 : Math.round(f.pw / (w / 25.4)), row = el('div', 'frow'), ctl = el('div', 'fctl');
+    const [w, h] = sizeOf(f), eff = f.ai ? Math.round(f.ai.imgDpi * f.ai.wmm / w) || 1e9 : Math.round(f.pw / (w / 25.4)), row = el('div', 'frow'), ctl = el('div', 'fctl');
     row.append(el('div', 'fname', f.name + (f.kt ? '  [' + (f.kt.dir === 'DOC' ? 'dọc ' : 'ngang ') + f.kt.mm / 10 + ' cm]' : '') + (f.hasSpot ? '  [Spot1 có sẵn]' : '') + (f.bord && f.bord.w && !f.ai ? '  [viền ' + f.bord.w + ' mm]' : '') + (f.ai ? '  [đường cắt có sẵn: ' + f.ai.how + ', ' + f.ai.loops.length + ' nét]' : '')));
-    const inp = (k, v, tip) => { const e = el('input'); e.type = 'number'; e.min = 1; e.step = k === 'qty' ? 1 : 0.1; e.value = v; e.title = tip; e.dataset.i = i; e.dataset.k = k; return e; };
+    const inp = (k, v, tip) => { const e = el('input'); e.type = 'number'; e.min = 1; e.step = k === 'qty' ? 1 : 0.1; e.value = v; e.dataset.v = e.value; e.title = tip; e.dataset.i = i; e.dataset.k = k; return e; };
     ctl.append('SL', inp('qty', f.qty || 1, 'Số bản của file này trong mỗi lượt'), setCount(p) > 1 ? '× ' + setCount(p) + ' lượt = ' + fileQty(f, p) : '', ' ', inp('w', mm(w), 'Rộng (mm), cao tự theo tỉ lệ hình'), '×', inp('h', mm(h), 'Cao (mm), rộng tự theo tỉ lệ hình'), 'mm');
     if (f.ovW) { const b = el('button', '', '↺'); b.type = 'button'; b.title = 'Về kích thước gốc'; b.dataset.i = i; ctl.append(b); }
+    const del = el('button', 'del', '✕'); del.type = 'button'; del.title = 'Bỏ hình này khỏi danh sách (file gốc không bị xoá)'; del.dataset.i = i; ctl.append(del);
     row.append(ctl);
     if (eff < p.dpi) row.append(el('div', 'warn', 'Ảnh gốc chỉ đủ ' + eff + ' DPI ở cỡ này, in sẽ kém nét hơn ' + p.dpi + ' DPI.'));
     box.append(row);
@@ -395,16 +409,27 @@ function showFiles() {
 $('fileList').addEventListener('change', e => {
   const t = e.target, f = S.files[+t.dataset.i], v = parseFloat(t.value), k = t.dataset.k;
   if (!f || !k) return;
-  if (k === 'qty') { f.qty = Math.max(1, Math.round(v) || 1); recompute(false); return; }
-  if (!(v > 0)) { showFiles(); return; }
-  f.ovW = k === 'w' ? v : v * f.pw / f.ph;
-  recompute(true);
+  if (k === 'qty') { f.qty = Math.max(1, Math.round(v) || 1); t.dataset.v = t.value; recompute(false); return; }
+  if (!(v > 0)) { t.value = t.dataset.v; return; }
+  const dpi = params().srcDpi, wOf = g => g.ovW || g.iw || g.pw / (g.dpi || dpi) * 25.4, w = k === 'w' ? v : v * f.pw / f.ph, r = w / wOf(f);
+  if ($('scaleAll').checked) for (const g of S.files) if (g !== f) g.ovW = wOf(g) * r; // mọi hình theo cùng tỉ lệ với hình vừa sửa
+  f.ovW = w; t.dataset.v = t.value;
+  showFiles(); recompute(true);
 });
 $('fileList').addEventListener('click', e => {
   const b = e.target.closest('button'), f = b && S.files[+b.dataset.i];
-  if (f) { delete f.ovW; recompute(true); }
+  if (!f) return;
+  if (b.className === 'del') { // bỏ 1 hình: số thứ tự hình đổi nên tờ cũ không dùng được nữa
+    S.files = S.files.filter(g => g !== f); S.plan = null; DR.sel = null; DR.bf = -1; drReset();
+    $('btnExport').disabled = $('btnCorel').disabled = true; $('addMsg').hidden = true;
+    showFiles(); renderStats(); draw(); recompute(true); return;
+  }
+  for (const g of $('scaleAll').checked ? S.files : [f]) delete g.ovW;
+  recompute(true);
 });
-$('fileList').addEventListener('focusout', () => setTimeout(showFiles));
+$('fileList').addEventListener('pointerdown', () => { $('fileList').down = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => { if ($('fileList').down) { $('fileList').down = false; setTimeout(showFiles); } }, true);
+$('fileList').addEventListener('focusout', e => { if (!$('fileList').contains(e.relatedTarget)) setTimeout(showFiles); }); // sang ô / nút khác trong danh sách: không dựng lại, kẻo mất cú bấm
 /* ---------- đọc file TIF (kiểu Photoshop lưu): ảnh + kênh Spot1 có sẵn ---------- */
 const isTif = n => /\.tiff?$/i.test(n), isImg = n => /\.(png|tiff?|ai|pdf)$/i.test(n);
 async function tiffTags(read) {
@@ -916,12 +941,35 @@ async function sourceOf(f, ppm) {
   if (!f.src) { const d = await decodeTIFF(f.file); f.src = d.bmp; f.spotSrc = d.spot; }
   return f.src;
 }
-async function setFiles(list, folder, dir) {
+function setFiles(list, folder, dir) { return S.loading = loadSet(list, folder, dir); }
+// thêm file lẻ vào danh sách đang có: thư mục lưu, số lượng và cỡ đã sửa của các hình cũ giữ nguyên
+async function addFiles(list) {
+  list = list.filter(f => isImg(f.name)); if (!list.length) return;
+  if (S.demo || !S.folder) return setFiles(list, 'xep-be', null); // đang hiện mẫu thử: thay mẫu
+  await S.loading;
+  const has = f => S.files.some(g => g.file.name === f.name && g.file.size === f.size && g.file.lastModified === f.lastModified);
+  const dup = list.filter(has), { out, bad } = await readFiles(list.filter(f => !has(f)));
+  if (out.length) { S.files = S.files.concat(out); showFiles(); recompute(true); }
+  addNote([...bad, ...dup.map(f => f.name + ' đã có trong danh sách, muốn in thêm thì tăng SL')]);
+}
+function addNote(a) { $('addMsg').hidden = !a.length; $('addMsg').textContent = a.join(' · '); }
+async function loadSet(list, folder, dir) {
   const outName = new RegExp('^' + (folder || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(_\\d+)?\\.tiff?$', 'i'); // file TIF do app xuất lần trước
   const pngs = list.filter(f => isImg(f.name) && !outName.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true }));
-  S.files = []; S.links = new Map(); S.folder = folder || 'xep-be'; S.dir = dir || null; S.demo = false;
+  const mark = S.files = []; S.plan = null; DR.sel = null; S.links = new Map(); S.folder = folder || 'xep-be'; S.dir = dir || null; S.demo = false;
   S.folderQty = qtyOf(S.folder);
-  for (const f of pngs) {
+  const { out, bad } = await readFiles(pngs);
+  if (S.files !== mark) return; // trong lúc đọc đã chọn thư mục khác
+  S.files = out; addNote(bad);
+  $('folderName').textContent = S.folder;
+  showFiles();
+  $('demoNote').textContent = '';
+  showSaveMode();
+  recompute(true);
+}
+async function readFiles(list) { // đọc cỡ, DPI, đường cắt có sẵn của từng file
+  const out = [], bad = [];
+  for (const f of list) {
     try {
       const tif = isTif(f.name), i = isAi(f.name) ? await aiInfo(f) : tif ? await tiffInfo(f) : await pngInfo(f);
       const kt = f.name.match(/_KT(DOC|NGANG)\s*(\d+(?:[.,]\d+)?)\s*cm/i); // _KTDOC120cm / _KTNGANG60cm
@@ -929,19 +977,17 @@ async function setFiles(list, folder, dir) {
       const parts = i.ai ? await aiSplit(i.ai) : null;
       if (parts) {
         const ktK = ktv ? ktv.mm / ((ktv.dir === 'DOC' ? i.h : i.w) * 25.4 / 72) : 0;
-        parts.forEach((q, n) => S.files.push({ file: f, name: f.name + ' · hình ' + (n + 1) + '/' + parts.length, piece: n + 1, ktK, tif: false, ai: q.ai, hasSpot: false, qty: qtyOf(f.name), pw: q.w, ph: q.h, dpi: 72, kt: null }));
+        parts.forEach((q, n) => out.push({ file: f, name: f.name + ' · hình ' + (n + 1) + '/' + parts.length, piece: n + 1, ktK, tif: false, ai: q.ai, hasSpot: false, qty: qtyOf(f.name), pw: q.w, ph: q.h, dpi: 72, kt: null }));
         continue;
       }
-      S.files.push({ file: f, name: f.name, tif, ai: i.ai || null, hasSpot: !!i.spot, qty: qtyOf(f.name), pw: i.w, ph: i.h, dpi: i.dpi || f._dpi || 0, kt: ktv });
+      out.push({ file: f, name: f.name, tif, ai: i.ai || null, hasSpot: !!i.spot, qty: qtyOf(f.name), pw: i.w, ph: i.h, dpi: i.dpi || f._dpi || 0, kt: ktv });
     }
-    catch (e) { log('Bỏ qua ' + f.name + ': ' + e.message, 'warn'); }
+    catch (e) { bad.push('Bỏ qua ' + f.name + ': ' + e.message); }
   }
-  $('folderName').textContent = S.folder;
-  showFiles();
-  $('demoNote').textContent = '';
-  showSaveMode();
-  recompute(true);
+  return { out, bad };
 }
+$('btnAdd').onclick = () => $('inAdd').click();
+$('inAdd').onchange = e => { const l = [...e.target.files]; e.target.value = ''; addFiles(l); };
 
 $('btnDir').onclick = async () => {
   if (window.showDirectoryPicker && window.top === window) {
@@ -966,7 +1012,7 @@ const drop = $('drop');
 ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, () => drop.classList.remove('on')));
 drop.addEventListener('drop', async e => {
   e.preventDefault();
-  const it = e.dataTransfer.items[0]; if (!it) return;
+  const it = e.dataTransfer.items[0], loose = [...e.dataTransfer.files]; if (!it) return; // loose: phải lấy ngay, sau khi chờ thì trình duyệt xoá mất
   if (it.getAsFileSystemHandle && window.top === window) {
     try {
       const h = await it.getAsFileSystemHandle();
@@ -986,7 +1032,7 @@ drop.addEventListener('drop', async e => {
       for (const x of batch) if (x.isFile && isImg(x.name)) fs.push(await new Promise((ok, no) => x.file(ok, no)));
     }
     setFiles(fs, ent.name, null);
-  } else setFiles([...e.dataTransfer.files], 'xep-be', null);
+  } else addFiles(loose);
 });
 
 /* ---------- hình học: biên, khoảng cách, đường đồng mức ---------- */
@@ -3424,7 +3470,7 @@ function progress(v, msg, cls) { $('prog').style.width = (v * 100).toFixed(1) + 
 function log(m, cls) { const l = $('log'); l.textContent = m; l.className = 'note ' + (cls || ''); }
 
 document.querySelectorAll('.panel input, .panel select').forEach(el => {
-  if (el.id === 'inDir' || el.id === 'full') return;
+  if (['inDir', 'inAdd', 'full', 'scaleAll'].includes(el.id)) return;
   el.addEventListener('change', () => recompute(false));
 });
 
