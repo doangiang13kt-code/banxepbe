@@ -85,6 +85,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 #cv.drawing{cursor:crosshair;touch-action:none}
 #cv.pan{cursor:grab}
 #cv.panning{cursor:grabbing}
+#cv.rot{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath id='a' d='M19 12a7 7 0 1 1-2.5-5.4M17 2.5v4.5h-4.500' stroke='%23fff' stroke-width='5'/%3E%3Cpath d='M19 12a7 7 0 1 1-2.5-5.4M17 2.5v4.5h-4.500' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E") 12 12,crosshair!important}
 #cv.hit{cursor:move}#cv.hit.dup{cursor:copy}
 .drawbar label.lk{display:inline-flex;gap:5px;font-size:12px}
 .drawbar button,.propbar button{padding:5px 9px;font-size:12px}
@@ -304,6 +305,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
     <span class="grp" id="pBox">
       <label>Rộng (mm)<input type="number" id="pW" min="1" step="1"></label>
       <label>Cao (mm)<input type="number" id="pH" min="1" step="1"></label>
+      <label id="pAngBox">Xoay (°)<input type="number" id="pAng" min="-360" max="360" step="15"></label>
     </span>
     <span class="grp" id="pStar">
       <label>Số cánh<input type="number" id="pN" value="5" min="3" max="60" step="1"></label>
@@ -2608,7 +2610,7 @@ async function buildTIF(sh, p, onp) {
       const fpx = labelFont(kx, sh, s), cy = sh.labelY * s;
       if (cy + fpx > y0 && cy - fpx < y0 + rows) { kx.fillText(labelOf(sh), W / 2, cy - top); marked = true; }
     }
-    for (const g of triShapes(sh)) if ((g.y + g.h) * s > y0 && g.y * s < y0 + rows) { drawTriText(kx, g, s, 0, top); marked = true; }
+    for (const g of triShapes(sh)) if (Math.max(...triPts(g).map(q => q[1])) * s > y0 && Math.min(...triPts(g).map(q => q[1])) * s < y0 + rows) { drawTriText(kx, g, s, 0, top); marked = true; }
     const kd = marked ? kx.getImageData(0, 0, W, EH).data : null;
     const empty = !spot && !kd && rows === RPS && new Uint32Array(px.buffer, px.byteOffset, px.length >> 2).every(v => v === 0);
     if (empty && blank) {
@@ -2752,7 +2754,7 @@ function draw() {
   const pick = DR.tmp || curSel();
   if (pick) { // khung chọn + ô kéo đổi cỡ
     ctx.save(); ctx.strokeStyle = '#1a73e8'; ctx.lineWidth = u; ctx.setLineDash([4 * u, 3 * u]);
-    const B = isText(pick) ? textCorners(pick) : boxPts(objBox(pick)); path(B, true); ctx.setLineDash([]);
+    const B = framePts(pick); path(B, true); ctx.setLineDash([]);
     if (!DR.tmp) for (const [x, y] of handlesOf(pick)) { const r = 3.5 * u; ctx.fillStyle = '#fff'; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); ctx.strokeRect(x - r, y - r, 2 * r, 2 * r); }
     if (pick.shape && pick.shape.t === 'tri') { // số đo từng cạnh, đặt ở phần cạnh không có chữ
       const T = triPts(pick.shape);
@@ -2767,12 +2769,15 @@ function draw() {
       const b = objBox(pick), cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2; ctx.setLineDash([6 * u, 4 * u]); path(DR.op.ax === 'h' ? [[0, cy], [sh.W, cy]] : [[cx, 0], [cx, sh.H]], false); ctx.setLineDash([]);
     }
     if (DR.op) { // số đo khi đang kéo
-      const b = objBox(pick), t = isText(pick) ? 'Cao chữ ' + pick.size.toFixed(1) + ' mm' : b[2].toFixed(1) + ' × ' + b[3].toFixed(1) + ' mm';
+      const b = objBox(pick), g = isText(pick) ? pick : frameOf(pick), t = DR.op.t === 'rot' ? 'Xoay ' + g.ang.toFixed(1) + '°' : isText(pick) ? 'Cao chữ ' + pick.size.toFixed(1) + ' mm' : g.w.toFixed(1) + ' × ' + g.h.toFixed(1) + ' mm';
       ctx.font = '600 ' + 12 * u + 'px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const w = ctx.measureText(t).width + 10 * u, cx = Math.min(X0 + vw / vs - w / 2, Math.max(X0 + w / 2, b[0] + b[2] / 2)), cy = Math.min(Y0 + vh / vs - 10 * u, b[1] + b[3] + 14 * u);
       ctx.fillStyle = '#1a73e8'; ctx.fillRect(cx - w / 2, cy - 9 * u, w, 18 * u); ctx.fillStyle = '#fff'; ctx.fillText(t, cx, cy);
     }
     ctx.restore();
+  }
+  if (DR.mode === 'pts' || DR.mode === 'free') for (const h of openEnds(sh)) { // chấm tròn cam = đầu hở, vẽ tiếp từ đây thì nối liền
+    ctx.save(); ctx.lineWidth = 1.5 * u; ctx.strokeStyle = '#e8710a'; ctx.fillStyle = DR.hover && samePt(DR.hover, h.q) ? '#e8710a' : '#fff'; ctx.beginPath(); ctx.arc(h.q[0], h.q[1], 5 * u, 0, 7); ctx.fill(); ctx.stroke(); ctx.restore();
   }
   if (DR.cur && DR.cur.length) {
     ctx.strokeStyle = '#1a73e8';
@@ -2807,7 +2812,7 @@ function draw() {
 // vẽ bấm điểm: mỗi điểm neo là [x, y] kèm tay kéo cong .o (phía ra) và .i (phía vào), tính từ điểm neo, mm; không có tay kéo = góc nhọn
 // tmp = hình đang kéo vẽ, sel = nét vẽ/chữ đang chọn, op = thao tác kéo đang làm (new / move / size)
 const DR = { dir: 0, flip: false, pick: false, bf: -1, tmp: null, sel: null, op: null, seq: 0, mode: null, cur: null, hover: null, down: false, closing: false, near: false, start: null, t: 0 };
-const drReset = () => { DR.cur = DR.hover = DR.start = DR.tmp = DR.op = DR.q = null; DR.base = 0; DR.down = DR.closing = DR.near = false; };
+const drReset = () => { DR.cur = DR.hover = DR.start = DR.tmp = DR.op = DR.q = null; DR.base = 0; DR.down = DR.closing = DR.near = DR.joining = false; };
 // Shift: điểm trên tia ngang / dọc / chéo 45° từ a, gần con trỏ q nhất và không ra khỏi tờ
 function snap45(a, q) {
   const sh = curSheet(), t = Math.round(Math.atan2(q[1] - a[1], q[0] - a[0]) / (Math.PI / 4)), D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]][(t + 8) % 8];
@@ -2815,9 +2820,33 @@ function snap45(a, q) {
   [sh.W, sh.H].forEach((m, i) => { if (D[i]) l = Math.min(l, D[i] > 0 ? m - a[i] : a[i]); });
   return [a[0] + D[0] * l, a[1] + D[1] * l];
 }
+/* nối đường hở: nét mới chạm vào đầu hở của nét đã vẽ thì ghép thành một đường, chạm đủ 2 đầu thì thành đường kín */
+const openEnds = sh => (sh.extra || []).filter(e => !e.closed && e.pts.length > 1).flatMap(e => [{ e, end: 0, q: e.pts[0] }, { e, end: 1, q: e.pts[e.pts.length - 1] }]);
+const samePt = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
+function endNear(q, skip) { // đầu hở gần q nhất (trong 8 điểm ảnh màn hình); skip = đầu đã dùng
+  let R = null, d = 8 * drPx(); for (const h of openEnds(curSheet())) { const l = Math.hypot(h.q[0] - q[0], h.q[1] - q[1]); if (l < d && !(skip && samePt(h.q, skip))) { d = l; R = h; } } return R;
+}
+function joinEnds(e, sh) { // e = nét hở vừa vẽ (chưa đưa vào tờ). Trả về nét đã ghép, hoặc null nếu không chạm đầu hở nào
+  const a = endNear(e.pts[0]), b = endNear(e.pts[e.pts.length - 1], a && a.q); if (!a && !b) return null;
+  const pen = e.nodes || (a && a.e.nodes) || (b && b.e.nodes), cp = q => Object.assign([q[0], q[1]], { i: q.i, o: q.o });
+  const seq = (o, rev) => { const N = (o.nodes || o.pts).map(cp); return rev ? N.reverse().map(q => Object.assign([q[0], q[1]], { i: q.o, o: q.i })) : N; };
+  const glue = (A, B) => { const j = cp(A[A.length - 1]); j.o = B[0].o; return [...A.slice(0, -1), j, ...B.slice(1)]; };
+  let N = seq(e, false); const shut = !!(a && b && a.e === b.e);
+  if (a) [N[0][0], N[0][1]] = a.q; if (b) [N[N.length - 1][0], N[N.length - 1][1]] = b.q; // đầu nét mới về đúng đầu nét cũ, nét cũ đứng yên
+  if (a) N = glue(seq(a.e, a.end === 0), N);
+  if (b && !shut) N = glue(N, seq(b.e, b.end === 1));
+  if (shut) { N[0].i = N[N.length - 1].i; N.pop(); }
+  const old = [...new Set([a && a.e, b && b.e].filter(Boolean))], r = { closed: shut, id: e.id }, gids = [...new Set(old.map(o => o.gid).filter(Boolean))];
+  for (const g of gids) dropLink(g);
+  sh.extra = sh.extra.filter(o => !old.includes(o));
+  if (pen) { r.nodes = N; rebuild(r); } else r.pts = N.map(q => [q[0], q[1]]);
+  if (gids.length) r.relink = true; else r.prev = { old, pts: r.pts }; // để "Xoá cái cuối" trả lại các nét trước khi nối
+  return r;
+}
 function penHover(q, shift) { // đoạn sắp vẽ của bút bấm điểm
   const N = DR.cur; DR.q = q; DR.near = (N.length > 2 || (N.length > 1 && !!(N[0].o || N[1].o || N[1].i))) && Math.hypot(q[0] - N[0][0], q[1] - N[0][1]) < 8 * drPx();
-  DR.hover = shift && !DR.near ? snap45(N[N.length - 1], q) : q;
+  const J = DR.near ? null : endNear(q, N[0]);
+  DR.hover = J ? J.q : shift && !DR.near ? snap45(N[N.length - 1], q) : q;
 }
 function freeMove(q, shift) { // vẽ tay; đang giữ Shift: từ chỗ bấm Shift kéo ra một đoạn thẳng
   const N = DR.cur; DR.q = q;
@@ -2854,13 +2883,15 @@ function starUnit(n, sharp) { // ngôi sao đều trong khung 1 × 1, kèm tỉ 
 }
 // chân chống tam giác: g.dir = số lần xoay 90° (thuận kim đồng hồ), g.flip = lật ngang, g.tilt = độ dốc cạnh tiếp đất.
 // Trả về [đỉnh trên, góc cạnh dán / đất, góc ngoài] trong khung g; cạnh dán = 0→1, cạnh tiếp đất = 1→2
+const rotV = ([x, y], d) => { const a = d * Math.PI / 180, c = Math.cos(a), n = Math.sin(a); return [x * c - y * n, x * n + y * c]; }; // xoay vectơ d độ, thuận kim đồng hồ
+const rotAt = (q, g) => { if (!g.ang) return q; const cx = g.x + g.w / 2, cy = g.y + g.h / 2, v = rotV([q[0] - cx, q[1] - cy], g.ang); return [cx + v[0], cy + v[1]]; }; // g.ang: góc xoay của hình quanh tâm khung
 const TRI = { w: 434.342, h: 800.651 }; // cỡ file mẫu (mm)
 function triPts(g) {
   const odd = g.dir % 2, w = odd ? g.h : g.w, h = odd ? g.w : g.h, up = Math.min(h * 0.9, w * Math.tan(g.tilt * Math.PI / 180));
   return [[0, 0], [0, h], [w, h - up]].map(([u, v]) => {
     let W = w, H = h; if (g.flip) u = W - u;
     for (let i = 0; i < g.dir; i++) { [u, v] = [H - v, u];[W, H] = [H, W]; }
-    return [g.x + u, g.y + v];
+    return rotAt([g.x + u, g.y + v], g);
   });
 }
 // chữ ghi trên 2 cạnh, vị trí / cỡ / chiều lấy theo file mẫu và co giãn theo hình; luôn hiện và được in (đen K100). [góc đầu, góc kia, chữ, tâm chữ nằm ở bao nhiêu phần cạnh, chân chữ cách cạnh (mm ở cỡ mẫu), đầu chữ quay vào trong?]
@@ -2879,7 +2910,7 @@ function drawTriText(ctx, g, s, ox, oy) {
 const triShapes = sh => (sh.extra || []).filter(e => e.shape && e.shape.t === 'tri').map(e => e.shape);
 const triAsp = g => g.dir % 2 ? TRI.h / TRI.w : TRI.w / TRI.h;
 // dựng lại điểm cắt của một nét từ thông số hình (shape) hoặc từ các điểm neo của bút (nodes)
-function rebuild(e) {
+function rebuild(e, raw) { // raw: chưa ép vào trong tờ, để đo khung thật
   const g = e.shape, tol = Math.max(0.05, params().tol);
   if (g) {
     const { x, y, w, h } = g, K = 0.5523;
@@ -2891,8 +2922,9 @@ function rebuild(e) {
       const rx = g.t === 'ell' ? w / 2 : Math.min(g.r || 0, w / 2, h / 2), ry = g.t === 'ell' ? h / 2 : rx, a = rx * K, b = ry * K, X = x + w, Y = y + h;
       N = rx < 0.05 ? [[x, y], [X, y], [X, Y], [x, Y]] : [nd(x + rx, y, [-a, 0]), nd(X - rx, y, null, [a, 0]), nd(X, y + ry, [0, -b]), nd(X, Y - ry, null, [0, b]), nd(X - rx, Y, [a, 0]), nd(x + rx, Y, null, [-a, 0]), nd(x, Y - ry, [0, b]), nd(x, y + ry, null, [0, -b])];
     }
+    if (g.ang && g.t !== 'tri') N = N.map(q => Object.assign(rotAt(q, g), { i: q.i && rotV(q.i, g.ang), o: q.o && rotV(q.o, g.ang) }));
     e.pts = penPath(N, true, tol); e.closed = true;
-  } else if (e.nodes) e.pts = penPath(e.nodes, e.closed, tol).map(drIn);
+  } else if (e.nodes) { e.pts = penPath(e.nodes, e.closed, tol); if (!raw) e.pts = e.pts.map(drIn); }
   else return;
   e.pts = e.pts.filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 1e-3);
   const P = e.pts; if (e.closed && P.length > 1 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-3) P.pop();
@@ -2922,20 +2954,35 @@ function drawTexts(ctx, sh, s, ox, oy, only) {
 }
 const loadFonts = sh => Promise.all((sh.texts || []).map(t => document.fonts.load(TFONT(t) + '20px "' + t.font + '"', t.text).catch(() => { })));
 const ptsBox = P => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [x, y] of P) { if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; } return [a, b, c - a, d - b]; };
-const objBox = o => isText(o) ? ptsBox(textCorners(o)) : o.shape ? [o.shape.x, o.shape.y, o.shape.w, o.shape.h] : ptsBox(o.pts); // [x, y, rộng, cao]
-const boxPts = ([x, y, w, h]) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+const objBox = o => isText(o) ? ptsBox(textCorners(o)) : o.shape && !o.shape.ang ? [o.shape.x, o.shape.y, o.shape.w, o.shape.h] : ptsBox(o.pts); // [x, y, rộng, cao], khung thẳng theo tờ
+function frameOf(o) { // khung xoay theo hình: tâm, rộng, cao, góc (độ)
+  if (o.shape) { const g = o.shape; return { cx: g.x + g.w / 2, cy: g.y + g.h / 2, w: g.w, h: g.h, ang: g.ang || 0 }; }
+  const ang = o.ang || 0, b = ptsBox(ang ? o.pts.map(q => rotV(q, -ang)) : o.pts), c = rotV([b[0] + b[2] / 2, b[1] + b[3] / 2], ang);
+  return { cx: c[0], cy: c[1], w: b[2], h: b[3], ang };
+}
+const frameAt = (f, u, v) => { const q = rotV([u * f.w, v * f.h], f.ang); return [f.cx + q[0], f.cy + q[1]]; }; // u, v = −0.5 … 0.5
+const framePts = o => isText(o) ? textCorners(o) : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([u, v]) => frameAt(frameOf(o), u, v));
 function handlesOf(o) { // [x, y, hx, hy]: hx, hy = 0 / 0.5 / 1 theo cạnh; chữ chỉ có 4 góc
   if (isText(o)) return textCorners(o).map(q => [q[0], q[1], 0, 0]);
-  const [x, y, w, h] = objBox(o), R = [];
-  for (const hy of [0, 0.5, 1]) for (const hx of [0, 0.5, 1]) if (hx !== 0.5 || hy !== 0.5) R.push([x + w * hx, y + h * hy, hx, hy]);
+  const f = frameOf(o), R = [];
+  for (const hy of [0, 0.5, 1]) for (const hx of [0, 0.5, 1]) if (hx !== 0.5 || hy !== 0.5) R.push([...frameAt(f, hx - 0.5, hy - 0.5), hx, hy]);
   return R;
 }
-const cloneObj = o => ({ ...o, shape: o.shape && { ...o.shape }, pts: o.pts && o.pts.map(q => q.slice()), nodes: o.nodes && o.nodes.map(q => Object.assign([q[0], q[1]], { i: q.i, o: q.o })) });
-function setBox(o, org, [x, y, w, h]) { // đưa nét o về khung mới, tính từ bản gốc org để không cộng dồn sai số
-  if (o.shape) { Object.assign(o.shape, { x, y, w, h }); rebuild(o); return; }
-  const [X, Y, W, H] = objBox(org), kx = W > 1e-6 ? w / W : 1, ky = H > 1e-6 ? h / H : 1, m = q => [x + (q[0] - X) * kx, y + (q[1] - Y) * ky], v = q => q && [q[0] * kx, q[1] * ky];
-  if (org.nodes) { o.nodes = org.nodes.map(q => Object.assign(m(q), { i: v(q.i), o: v(q.o) })); rebuild(o); } else o.pts = org.pts.map(m);
+const cloneObj = o => ({ ...o, ang: o.ang || 0, shape: o.shape && { ...o.shape }, pts: o.pts && o.pts.map(q => q.slice()), nodes: o.nodes && o.nodes.map(q => Object.assign([q[0], q[1]], { i: q.i, o: q.o })) });
+function setFrame(o, org, f, raw) { // đưa nét o về khung mới, tính từ bản gốc org để không cộng dồn sai số
+  if (o.shape) { Object.assign(o.shape, { x: f.cx - f.w / 2, y: f.cy - f.h / 2, w: f.w, h: f.h, ang: f.ang }); rebuild(o, raw); return; }
+  const g = frameOf(org), kx = g.w > 1e-6 ? f.w / g.w : 1, ky = g.h > 1e-6 ? f.h / g.h : 1, same = kx === 1 && ky === 1 && f.ang === g.ang;
+  const v = q => { if (!q || same) return q; const u = rotV(q, -g.ang); return rotV([u[0] * kx, u[1] * ky], f.ang); }, m = q => { const u = v([q[0] - g.cx, q[1] - g.cy]); return [f.cx + u[0], f.cy + u[1]]; };
+  o.ang = f.ang;
+  if (org.nodes) { o.nodes = org.nodes.map(q => Object.assign(m(q), { i: v(q.i), o: v(q.o) })); rebuild(o, raw); } else o.pts = org.pts.map(m);
 }
+const shiftObj = (o, org, dx, dy) => { const f = frameOf(org); setFrame(o, org, { ...f, cx: f.cx + dx, cy: f.cy + dy }); };
+function placeFrame(o, org, f) { // như setFrame, hình lấn ra ngoài tờ thì đẩy vào; lớn hơn tờ thì trả về false
+  const sh = curSheet(); setFrame(o, org, f, true); const b = objBox(o);
+  if (b[2] > sh.W + 0.01 || b[3] > sh.H + 0.01) return false;
+  setFrame(o, org, { ...f, cx: f.cx + Math.max(0, -b[0]) - Math.max(0, b[0] + b[2] - sh.W), cy: f.cy + Math.max(0, -b[1]) - Math.max(0, b[1] + b[3] - sh.H) }); return true;
+}
+const normAng = d => { d = ((d + 180) % 360 + 360) % 360 - 180; return Math.abs(d) < 1e-9 ? 0 : d; };
 function nearLine(P, closed, q, d) {
   for (let i = closed ? 0 : 1; i < P.length; i++) {
     const a = P[(i || P.length) - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l)) : 0;
@@ -2945,6 +2992,10 @@ function nearLine(P, closed, q, d) {
 }
 // tìm thứ dưới con trỏ: ô kéo của hình đang chọn → chữ → nét vẽ (bấm gần nét; bên trong hình thì chỉ khi hình đó đang được chọn)
 function hitHandle(q) { const o = curSel(); if (!o) return null; return handlesOf(o).find(h => Math.hypot(h[0] - q[0], h[1] - q[1]) < 7 * drPx()) || null; }
+function hitRot(q) { // vùng ngay ngoài 4 góc khung: kéo để xoay
+  const o = curSel(); if (!o) return false; const P = framePts(o), u = drPx();
+  return !inPoly(P, q[0], q[1]) && P.some(c => Math.hypot(c[0] - q[0], c[1] - q[1]) < 24 * u);
+}
 function hitObj(q) {
   const sh = curSheet(), o = curSel(); if (!sh) return null;
   for (const t of (sh.texts || []).slice().reverse()) if (inPoly(textCorners(t), q[0], q[1])) return t;
@@ -2972,17 +3023,27 @@ function opMove(q, shift, alt) { // q = vị trí chuột (mm, trong tờ)
     const o = DR.sel, b = objBox(op.org); let dx = q[0] - op.a[0], dy = q[1] - op.a[1];
     if (shift) { if (Math.abs(dx) > Math.abs(dy)) { dy = 0; op.ax = 'h'; } else { dx = 0; op.ax = 'v'; } } // Shift: dời thẳng ngang / dọc
     if (isText(o)) { o.x = Math.min(sh.W, Math.max(0, op.org.x + dx)); o.y = Math.min(sh.H, Math.max(0, op.org.y + dy)); }
-    else setBox(o, op.org, [Math.min(sh.W - b[2], Math.max(0, b[0] + dx)), Math.min(sh.H - b[3], Math.max(0, b[1] + dy)), b[2], b[3]]);
+    else shiftObj(o, op.org, Math.min(sh.W - b[2], Math.max(0, b[0] + dx)) - b[0], Math.min(sh.H - b[3], Math.max(0, b[1] + dy)) - b[1]);
+  } else if (op.t === 'rot') { // xoay quanh tâm; Shift = từng nấc 15°
+    const o = DR.sel, c = op.c; let a = op.ang + (Math.atan2(q[1] - c[1], q[0] - c[0]) - Math.atan2(op.a[1] - c[1], op.a[0] - c[0])) * 180 / Math.PI;
+    a = normAng(shift ? Math.round(a / 15) * 15 : Math.round(a * 10) / 10);
+    if (isText(o)) o.ang = a; else { const f = frameOf(o); if (!placeFrame(o, op.org, { ...frameOf(op.org), ang: a })) setFrame(o, op.org, f); }
   } else if (op.t === 'size') {
     const o = DR.sel;
     if (isText(o)) { const d0 = Math.hypot(op.a[0] - o.x, op.a[1] - o.y) || 1; o.size = Math.min(1000, Math.max(1, op.org.size * Math.hypot(q[0] - o.x, q[1] - o.y) / d0)); }
     else {
-      const b = objBox(op.org), [, , hx, hy] = op.h, fx = b[0] + b[2] * (1 - hx), fy = b[1] + b[3] * (1 - hy); // cạnh đối diện đứng yên
-      let w = hx === 0.5 ? b[2] : Math.max(1, hx ? q[0] - fx : fx - q[0]), h = hy === 0.5 ? b[3] : Math.max(1, hy ? q[1] - fy : fy - q[1]);
-      if (shift && hx !== 0.5 && hy !== 0.5 && b[2] > 0 && b[3] > 0) { // Shift: giữ tỉ lệ
-        const k = Math.min(Math.max(w / b[2], h / b[3]), (hx ? sh.W - fx : fx) / b[2], (hy ? sh.H - fy : fy) / b[3]); w = b[2] * k; h = b[3] * k;
+      const f = frameOf(op.org), [, , hx, hy] = op.h, l = rotV([q[0] - f.cx, q[1] - f.cy], -f.ang), b = objBox(op.org), sx = hx ? 1 : -1, sy = hy ? 1 : -1; // cạnh đối diện đứng yên
+      let w = hx === 0.5 ? f.w : Math.max(1, sx * l[0] + f.w / 2), h = hy === 0.5 ? f.h : Math.max(1, sy * l[1] + f.h / 2);
+      if (shift && hx !== 0.5 && hy !== 0.5 && f.w > 0 && f.h > 0) { // Shift: giữ tỉ lệ
+        let k = Math.max(w / f.w, h / f.h); if (!f.ang) k = Math.min(k, (hx ? sh.W - b[0] : b[0] + b[2]) / f.w, (hy ? sh.H - b[1] : b[1] + b[3]) / f.h); w = f.w * k; h = f.h * k;
       }
-      setBox(o, op.org, [hx === 0.5 ? b[0] : hx ? fx : fx - w, hy === 0.5 ? b[1] : hy ? fy : fy - h, w, h]);
+      const at = t => { const W = f.w + (w - f.w) * t, H = f.h + (h - f.h) * t, d = rotV([hx === 0.5 ? 0 : sx * (W - f.w) / 2, hy === 0.5 ? 0 : sy * (H - f.h) / 2], f.ang); return { cx: f.cx + d[0], cy: f.cy + d[1], w: W, h: H, ang: f.ang }; };
+      let t = 1;
+      if (f.ang) { // hình đã xoay: góc khác có thể lấn ra ngoài tờ, dừng ngay tại mép
+        const ok = v => { setFrame(o, op.org, at(v), true); const c = objBox(o); return c[0] > -0.01 && c[1] > -0.01 && c[0] + c[2] < sh.W + 0.01 && c[1] + c[3] < sh.H + 0.01; };
+        if (!ok(1)) { let lo = 0, hi = 1; for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; } t = lo; }
+      }
+      setFrame(o, op.org, at(t));
     }
   }
   if (op.t !== 'new') syncLink(DR.sel); // kéo tới đâu các tem cùng mẫu theo tới đó
@@ -3012,7 +3073,7 @@ function propValues() {
   if (DR.mode === 'bord') { bordValues(); return; }
   const o = DR.tmp || curSel(), set = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; }, r1 = v => Math.round(v * 10) / 10;
   if (o && isText(o)) { set('tText', o.text); set('tFont', o.font); set('tSize', r1(o.size)); set('tColor', o.color); set('tAng', r1(o.ang)); $('tBold').checked = o.bold; $('tItal').checked = o.ital; $('tSpot').checked = o.spot; return; }
-  const b = o && objBox(o); set('pW', b ? r1(b[2]) : ''); set('pH', b ? r1(b[3]) : ''); $('pW').disabled = $('pH').disabled = !b;
+  const b = o && frameOf(o); set('pW', b ? r1(b.w) : ''); set('pH', b ? r1(b.h) : ''); set('pAng', b ? r1(b.ang) : ''); $('pW').disabled = $('pH').disabled = !b; $('pAngBox').hidden = !b;
   if (o && o.shape) { if (o.shape.t === 'star') { set('pN', o.shape.n); set('pSharp', o.shape.sharp); } else if (o.shape.t === 'rect') set('pR', o.shape.r); else if (o.shape.t === 'tri') set('pTilt', o.shape.tilt); }
 }
 function syncProps() {
@@ -3031,11 +3092,13 @@ function propChanged(id) { // sửa số / chữ ở hàng thông số → áp n
     if (id === 'tFont' || id === 'tBold' || id === 'tItal') loadFonts(sh).then(draw);
     return;
   }
-  const b = objBox(o), org = cloneObj(o); let [x, y, w, h] = b;
-  if (id === 'pW') { w = num('pW', w, 1, sh.W); x = Math.min(sh.W - w, Math.max(0, x + (b[2] - w) / 2)); }
-  if (id === 'pH') { h = num('pH', h, 1, sh.H); y = Math.min(sh.H - h, Math.max(0, y + (b[3] - h) / 2)); }
+  const org = cloneObj(o), f = frameOf(o), f0 = { ...f }, big = Math.hypot(sh.W, sh.H);
+  if (id === 'pW') f.w = num('pW', f.w, 1, f.ang ? big : sh.W);
+  if (id === 'pH') f.h = num('pH', f.h, 1, f.ang ? big : sh.H);
+  if (id === 'pAng') f.ang = normAng(num('pAng', f.ang, -360, 360));
   if (o.shape) { const v = shapeOpts(); if (id === 'pR') o.shape.r = v.r; if (id === 'pTilt') o.shape.tilt = v.tilt; if (id === 'pN' || id === 'pSharp') { o.shape.n = v.n; o.shape.sharp = v.sharp; } }
-  setBox(o, org, [x, y, w, h]); drSheetChanged();
+  if (!placeFrame(o, org, f)) { setFrame(o, org, f0); log('Tờ hiện tại ' + sh.W.toFixed(0) + ' × ' + sh.H.toFixed(0) + ' mm, không đủ chỗ cho hình ở cỡ hoặc góc xoay này.', 'warn'); }
+  drSheetChanged();
 }
 /* ---------- nét vẽ / chữ áp cho mọi tem cùng mẫu ---------- */
 // S.links: mã nhóm → { f: file, w0: bề rộng ảnh lúc vẽ, obj: bản gốc tính theo góc ảnh (mm) }. Mỗi tem có 1 bản sao thật trên tờ (o.gid = mã nhóm, o.it = tem)
@@ -3148,15 +3211,15 @@ function drHint() {
   for (const id in MODES) $(id).classList.toggle('on', DR.mode === MODES[id]);
   $('cv').classList.toggle('drawing', !!DR.mode); if (DR.mode) $('cv').classList.remove('hit');
   const sh = curSheet(), own = A => (A || []).filter(o => !o.gid).length, n = sh ? own(sh.extra) : 0, m = sh ? own(sh.texts) : 0, g = sh && S.links ? S.links.size : 0;
-  $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm = góc nhọn · bấm rồi giữ chuột kéo = đường cong (giữ Alt: bẻ riêng phía ra) · Shift = đường thẳng ngang / dọc / chéo 45° · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Backspace = bỏ điểm cuối · Esc = huỷ. Giữ phím cách rồi kéo = dời tờ. '
-    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · Shift = đường thẳng ngang / dọc / chéo 45° · thả gần điểm đầu = khép kín. '
+  $('drHint').textContent = (DR.mode === 'pts' ? 'Bấm = góc nhọn · bấm rồi giữ chuột kéo = đường cong (giữ Alt: bẻ riêng phía ra) · Shift = đường thẳng ngang / dọc / chéo 45° · bấm lại điểm đầu = khép kín · bấm đúp / Enter = kết thúc · Backspace = bỏ điểm cuối · Esc = huỷ. Bấm vào chấm cam (đầu hở của nét đã vẽ) = nối liền, nối đủ 2 đầu thì thành đường kín. Giữ phím cách rồi kéo = dời tờ. '
+    : DR.mode === 'free' ? 'Giữ chuột kéo để vẽ · Shift = đường thẳng ngang / dọc / chéo 45° · thả gần điểm đầu = khép kín · vẽ từ chấm cam này sang chấm cam kia = nối chỗ hở thành đường kín. '
     : DR.mode === 'star' ? 'Giữ chuột kéo để vẽ ngôi sao · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'rect' ? 'Giữ chuột kéo để vẽ chữ nhật · Shift = hình vuông · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'ell' ? 'Giữ chuột kéo để vẽ elip · Shift = hình tròn · Alt = vẽ từ tâm ra · kéo ô vuông trên khung để đổi cỡ. '
     : DR.mode === 'bord' ? (DR.pick ? 'Bấm vào chỗ có màu muốn lấy trên hình bất kỳ. Esc = thôi. ' : 'Bấm vào hình để chọn (hoặc để Mọi hình), điền độ dày viền rồi chọn màu. Viền nằm dưới mọi hình, chỉ in màu ở lớp thường, không có Spot1, không làm đổi đường cắt và cách xếp. ')
     : DR.mode === 'tri' ? 'Giữ chuột kéo để vẽ chân chống theo tỉ lệ mẫu · Shift = kéo tự do · Alt = vẽ từ tâm ra. Chữ trên 2 cạnh luôn hiện và được in vào file TIF. '
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
-    : curSel() ? 'Kéo = dời (Shift: thẳng ngang / dọc) · Alt + kéo = nhân bản · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
+    : curSel() ? 'Kéo = dời (Shift: thẳng ngang / dọc) · Alt + kéo = nhân bản · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · đưa chuột ra ngoài 4 góc rồi kéo = xoay (Shift: từng nấc 15°) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
     : n + m + g ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' riêng trên tờ này (xếp lại sẽ mất). ' : '') + (g ? g + ' nét / chữ áp theo mẫu (xếp lại vẫn giữ). ' : '');
   const C = sh && coverOf(sh); if (C && (C.n || C.near)) {
     const b = document.createElement('b'), bad = (C.near ? ' Có ' + C.near + ' nét chưa phủ kín hết đường cắt cũ nên máy vẫn cắt cả hai.' : '') + (C.hit ? ' Có ' + C.hit + ' nét đè lên đường cắt bên cạnh.' : '') + (C.out ? ' Có ' + C.out + ' nét ra ngoài ' + (sh.mf ? 'khung dấu định vị, phần đó máy không cắt đúng.' : 'mép tờ.') : '');
@@ -3179,14 +3242,20 @@ function drFinish(closed) {
       for (let it = 0; it < 2; it++) P = P.map((q, i) => i === 0 || i === P.length - 1 ? q : [(P[i - 1][0] + 2 * q[0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * q[1] + P[i + 1][1]) / 4]);
       P = closed ? simplifyClosed(P, tol) : dpOpen(P, tol);
     }
-    if (P.length > (closed ? 2 : 1)) { e.pts = P; (sh.extra || (sh.extra = [])).push(e); if ($('drLink').checked) linkObj(e); }
+    if (P.length > (closed ? 2 : 1)) {
+      e.pts = P; const j = closed ? null : joinEnds(e, sh), o = j || e; (sh.extra || (sh.extra = [])).push(o);
+      if (j) log(j.closed ? 'Đã nối thành 1 đường cắt kín.' : 'Đã nối thành 1 đường cắt, còn hở 2 đầu.', 'ok');
+      if ($('drLink').checked || o.relink) linkObj(o); delete o.relink;
+    }
   }
   drSheetChanged();
 }
 for (const id in MODES) $(id).onclick = () => { $(id).blur(); if (id === 'drSel') { DR.mode = null; drReset(); drHint(); draw(); } else setMode(MODES[id]); };
 $('drUndo').onclick = () => { // xoá thứ thêm sau cùng, dù là nét vẽ hay chữ
   const sh = curSheet(); $('drUndo').blur(); if (DR.cur) { drReset(); draw(); return; } if (!sh) return;
-  const o = [...(sh.extra || []), ...(sh.texts || [])].sort((a, b) => b.id - a.id)[0]; if (o) { DR.sel = o; delSel(); }
+  const o = [...(sh.extra || []), ...(sh.texts || [])].sort((a, b) => b.id - a.id)[0]; if (!o) return;
+  if (o.prev && !o.gid && o.prev.pts === o.pts) { sh.extra = sh.extra.filter(e => e !== o).concat(o.prev.old); DR.sel = null; drSheetChanged(); log('Đã bỏ nét nối, trả lại đường hở trước đó.', 'ok'); return; }
+  DR.sel = o; delSel();
 };
 let clearT = 0;
 const clearIdle = () => { clearTimeout(clearT); clearT = 0; $('drClear').textContent = 'Xoá hết'; };
@@ -3209,18 +3278,19 @@ $('pDup').onclick = () => {
   const sh = curSheet(), o = curSel(); $('pDup').blur(); if (!o) return;
   const was = !!o.gid, c = cloneObj(o); delete c.gid; delete c.it;
   const [x, y, w, h] = objBox(o), dx = x + w + 5 <= sh.W ? 5 : -Math.min(5, x), dy = y + h + 5 <= sh.H ? 5 : -Math.min(5, y); c.id = ++DR.seq;
-  if (isText(c)) { c.x += dx; c.y += dy; sh.texts.push(c); DR.sel = c; if (was) linkObj(c); drHint(); draw(); } else { setBox(c, cloneObj(o), [x + dx, y + dy, w, h]); sh.extra.push(c); DR.sel = c; if (was) linkObj(c); drSheetChanged(); }
+  if (isText(c)) { c.x += dx; c.y += dy; sh.texts.push(c); DR.sel = c; if (was) linkObj(c); drHint(); draw(); } else { shiftObj(c, cloneObj(o), dx, dy); sh.extra.push(c); DR.sel = c; if (was) linkObj(c); drSheetChanged(); }
 };
-for (const id of ['pW', 'pH']) $(id).addEventListener('change', () => propChanged(id)); // đổi cỡ khi gõ xong, không nhảy theo từng chữ số
+for (const id of ['pW', 'pH', 'pAng']) $(id).addEventListener('change', () => propChanged(id)); // đổi cỡ khi gõ xong, không nhảy theo từng chữ số
 function triBox(w, h) { // đổi khung chân chống đang chọn quanh tâm cũ, không cho tràn tờ
-  const sh = curSheet(), o = curSel(), g = o.shape;
-  if (w > sh.W + 0.01 || h > sh.H + 0.01) { log('Tờ hiện tại ' + sh.W.toFixed(0) + ' × ' + sh.H.toFixed(0) + ' mm, không đủ chỗ cho chân chống ' + w.toFixed(0) + ' × ' + h.toFixed(0) + ' mm.', 'warn'); return false; }
-  setBox(o, cloneObj(o), [Math.min(sh.W - w, Math.max(0, g.x + (g.w - w) / 2)), Math.min(sh.H - h, Math.max(0, g.y + (g.h - h) / 2)), w, h]); drSheetChanged(); return true;
+  const sh = curSheet(), o = curSel();
+  const org = cloneObj(o), f = frameOf(o);
+  if (!placeFrame(o, org, { ...f, w, h })) { setFrame(o, org, f); log('Tờ hiện tại ' + sh.W.toFixed(0) + ' × ' + sh.H.toFixed(0) + ' mm, không đủ chỗ cho chân chống ' + w.toFixed(0) + ' × ' + h.toFixed(0) + ' mm.', 'warn'); return false; }
+  drSheetChanged(); return true;
 }
 const selTri = () => { const o = curSel(); return o && o.shape && o.shape.t === 'tri' ? o.shape : null; };
 $('pFlip').onclick = () => { const g = selTri(); $('pFlip').blur(); if (g) { g.flip = !g.flip; DR.flip = g.flip; triBox(g.w, g.h); } else DR.flip = !DR.flip; };
-$('pTurn').onclick = () => { const g = selTri(); $('pTurn').blur(); if (!g) { DR.dir = (DR.dir + 1) % 4; return; } g.dir = (g.dir + 1) % 4; if (triBox(g.h, g.w)) DR.dir = g.dir; else g.dir = (g.dir + 3) % 4; };
-$('pSample').onclick = () => { const g = selTri(); $('pSample').blur(); if (!g) return; const t = g.tilt; g.tilt = 2; if (!(g.dir % 2 ? triBox(TRI.h, TRI.w) : triBox(TRI.w, TRI.h))) g.tilt = t; };
+$('pTurn').onclick = () => { const g = selTri(); $('pTurn').blur(); if (!g) { DR.dir = (DR.dir + 1) % 4; return; } g.dir = (g.dir + 1) % 4; if (triBox(g.h, g.w)) DR.dir = g.dir; else { g.dir = (g.dir + 3) % 4; rebuild(curSel()); draw(); } };
+$('pSample').onclick = () => { const g = selTri(); $('pSample').blur(); if (!g) return; const t = g.tilt; g.tilt = 2; if (!(g.dir % 2 ? triBox(TRI.h, TRI.w) : triBox(TRI.w, TRI.h))) { g.tilt = t; rebuild(curSel()); draw(); } };
 for (const id of ['pTilt', 'pN', 'pSharp', 'pR', 'tText', 'tFont', 'tSize', 'tBold', 'tItal', 'tColor', 'tAng', 'tSpot']) $(id).addEventListener('input', () => propChanged(id));
 $('tText').addEventListener('blur', () => { const sh = curSheet(), e = sh && (sh.texts || []).filter(t => !t.text.trim()); if (e && e.length) { for (const t of e) if (t.gid) dropLink(t.gid); sh.texts = sh.texts.filter(t => t.text.trim()); drHint(); draw(); } }); // chữ để trống thì bỏ
 const FONTS = ['Arial', 'Arial Black', 'Be Vietnam Pro', 'Barlow Condensed', 'Times New Roman', 'Tahoma', 'Verdana', 'Georgia', 'Segoe UI', 'Segoe Print', 'Segoe Script', 'Impact', 'Comic Sans MS', 'Courier New'];
@@ -3240,9 +3310,10 @@ $('cv').addEventListener('pointerdown', e => {
   if (e.button === 0 && !PAN.space && DR.mode !== 'pts' && DR.mode !== 'free') { // chọn / sửa, vẽ hình cơ bản, đặt chữ
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     if (DR.mode === 'bord') { e.preventDefault(); bordClick(drMm(e)); return; }
-    const q = drMm(e), h = e.altKey && !DR.mode && hitObj(q) ? null : hitHandle(drRaw(e)), o = h ? null : DR.mode && DR.mode !== 'text' ? null : hitObj(q);
+    const q = drMm(e), h = e.altKey && !DR.mode && hitObj(q) ? null : hitHandle(drRaw(e)), rot = !h && !e.altKey && hitRot(drRaw(e)), o = h || rot ? null : DR.mode && DR.mode !== 'text' ? null : hitObj(q);
     let op = null;
     if (h) op = { t: 'size', h, a: [h[0], h[1]], off: [h[0] - drRaw(e)[0], h[1] - drRaw(e)[1]], org: cloneObj(DR.sel) };
+    else if (rot) { const s = DR.sel, f = isText(s) ? { cx: s.x, cy: s.y, ang: s.ang } : frameOf(s); op = { t: 'rot', a: drRaw(e), c: [f.cx, f.cy], ang: f.ang, org: cloneObj(s) }; }
     else if (o) { DR.sel = o; DR.mode = null; op = { t: 'move', a: q, org: cloneObj(o), dup: e.altKey }; }
     else if (DR.mode === 'text') op = { t: 'move', a: q, org: cloneObj(addText(q)), focus: true };
     else if (DR.mode) { DR.sel = null; op = { t: 'new', a: q }; }
@@ -3256,9 +3327,14 @@ $('cv').addEventListener('pointerdown', e => {
   e.preventDefault(); const q = drMm(e);
   $('cv').setPointerCapture(e.pointerId);
   if (DR.mode === 'free') { DR.down = true; DR.cur = [q]; return; }
+  if (!DR.cur && DR.fin && e.timeStamp - DR.fin < 400 && DR.at && Math.hypot(e.clientX - DR.at[0], e.clientY - DR.at[1]) < 5) return; // cú bấm thứ hai của bấm đúp ngay sau khi nét đã tự nối / khép kín
   const N = DR.cur || (DR.cur = []), last = N[N.length - 1], dt = e.timeStamp - DR.t, near = (a, px) => a && Math.hypot(q[0] - a[0], q[1] - a[1]) < px * drPx();
   DR.t = e.timeStamp; DR.start = [e.clientX, e.clientY];
   const same = DR.at && Math.hypot(e.clientX - DR.at[0], e.clientY - DR.at[1]) < 5; DR.at = DR.start; // giữ Shift thì điểm nằm lệch con trỏ, nên so cả chỗ bấm trước
+  const J = endNear(q, N[0]), far = a => a ? Math.hypot(q[0] - a[0], q[1] - a[1]) : 1e9;
+  if (J && far(J.q) < far(last) && far(J.q) < far(N[0])) { // bấm vào đầu hở của nét có sẵn: bắt dính; là điểm cuối thì nhả chuột xong tự nối
+    DR.joining = N.length > 0; DR.down = true; DR.hover = null; DR.outOnly = false; N.push(J.q.slice(0, 2)); draw(); return;
+  }
   if ((near(last, 5) || same) && N.length > 1 && dt < 400) { drFinish(false); return; } // bấm đúp: kết thúc đường hở
   DR.down = true; DR.hover = null;
   DR.outOnly = !!near(last, 5);
@@ -3272,8 +3348,9 @@ $('cv').addEventListener('pointermove', e => {
   if (PAN.on) { VIEW.x -= (e.clientX - PAN.x) / VIEW.s; VIEW.y -= (e.clientY - PAN.y) / VIEW.s; PAN.x = e.clientX; PAN.y = e.clientY; drawSoon(); return; }
   if (DR.op) {
     if (DR.start && Math.hypot(e.clientX - DR.start[0], e.clientY - DR.start[1]) < 3) return; // rung tay khi bấm
-    DR.start = null; const f = DR.op.off || [0, 0], r = drRaw(e); opMove(drIn([r[0] + f[0], r[1] + f[1]]), e.shiftKey, e.altKey); return;
+    DR.start = null; const f = DR.op.off || [0, 0], r = drRaw(e); opMove(DR.op.t === 'rot' ? r : drIn([r[0] + f[0], r[1] + f[1]]), e.shiftKey, e.altKey); return;
   }
+  const pen = DR.mode === 'pts' || DR.mode === 'free' || DR.mode === 'bord'; $('cv').classList.toggle('rot', !pen && !e.altKey && !hitHandle(drRaw(e)) && hitRot(drRaw(e)));
   if (!DR.mode) { $('cv').classList.toggle('hit', !!(hitHandle(drRaw(e)) || hitObj(drMm(e)))); $('cv').classList.toggle('dup', e.altKey); return; }
   if (!DR.cur) return;
   const q = drMm(e), N = DR.cur;
@@ -3292,8 +3369,9 @@ const drUp = e => {
   if (DR.op) { opEnd(); return; }
   if (!DR.down || !DR.cur) return;
   DR.down = false; const P = DR.cur, q = P[P.length - 1];
-  if (DR.mode === 'pts') { if (DR.closing) drFinish(true); else draw(); return; }
-  drFinish(P.length > 3 && DR.base !== 1 && Math.hypot(q[0] - P[0][0], q[1] - P[0][1]) < 12 * drPx());
+  if (DR.mode === 'pts') { if (DR.closing || DR.joining) { DR.fin = e.timeStamp; drFinish(DR.closing); } else draw(); return; }
+  const A = endNear(P[0]), B = A && endNear(q, A.q); // nét ngắn nối 2 đầu hở gần nhau: không hiểu nhầm là vòng kín nhỏ
+  drFinish(!B && P.length > 3 && DR.base !== 1 && Math.hypot(q[0] - P[0][0], q[1] - P[0][1]) < 12 * drPx());
 };
 $('cv').addEventListener('pointerup', drUp);
 $('cv').addEventListener('pointercancel', drUp);
