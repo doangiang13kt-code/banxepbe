@@ -320,7 +320,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <button type="button" id="bOff">Bỏ viền</button>
     </span>
     <span class="grp" id="pTri">
-      <label title="Cạnh tiếp đất dốc lên bao nhiêu độ; sản phẩm ngả ra sau đúng bấy nhiêu độ">Ngả ra sau (°)<input type="number" id="pTilt" value="2" min="0" max="30" step="0.5"></label>
+      <label title="Cạnh tiếp đất dốc bao nhiêu độ khi hình đúng tỉ lệ mẫu. Kéo dài riêng cạnh tiếp đất thì đầu ngoài vẫn nhấc như cũ, không chéo thêm">Ngả ra sau (°)<input type="number" id="pTilt" value="2" min="0" max="30" step="0.5"></label>
       <button type="button" id="pFlip">Lật ngang</button>
       <button type="button" id="pTurn">Xoay 90°</button>
       <button type="button" id="pSample" title="Cạnh dán 800,7 mm, rộng 434,3 mm, ngả 2°">Cỡ mẫu 434 × 801</button>
@@ -2882,12 +2882,13 @@ function starUnit(n, sharp) { // ngôi sao đều trong khung 1 × 1, kèm tỉ 
   return { P: P.map(q => [(q[0] - x) / w, (q[1] - y) / h]), asp: w / h };
 }
 // chân chống tam giác: g.dir = số lần xoay 90° (thuận kim đồng hồ), g.flip = lật ngang, g.tilt = độ dốc cạnh tiếp đất.
+// g.tilt = góc dốc ở đúng tỉ lệ mẫu; đổi cỡ đều thì giữ góc, chỉ kéo dài cạnh tiếp đất thì giữ độ nhấc (góc nhỏ lại)
 // Trả về [đỉnh trên, góc cạnh dán / đất, góc ngoài] trong khung g; cạnh dán = 0→1, cạnh tiếp đất = 1→2
 const rotV = ([x, y], d) => { const a = d * Math.PI / 180, c = Math.cos(a), n = Math.sin(a); return [x * c - y * n, x * n + y * c]; }; // xoay vectơ d độ, thuận kim đồng hồ
 const rotAt = (q, g) => { if (!g.ang) return q; const cx = g.x + g.w / 2, cy = g.y + g.h / 2, v = rotV([q[0] - cx, q[1] - cy], g.ang); return [cx + v[0], cy + v[1]]; }; // g.ang: góc xoay của hình quanh tâm khung
 const TRI = { w: 434.342, h: 800.651 }; // cỡ file mẫu (mm)
 function triPts(g) {
-  const odd = g.dir % 2, w = odd ? g.h : g.w, h = odd ? g.w : g.h, up = Math.min(h * 0.9, w * Math.tan(g.tilt * Math.PI / 180));
+  const odd = g.dir % 2, w = odd ? g.h : g.w, h = odd ? g.w : g.h, up = Math.min(h * 0.9, w * 0.9, h * TRI.w / TRI.h * Math.tan(g.tilt * Math.PI / 180)); // độ nhấc đầu ngoài theo cạnh dán như file mẫu: kéo dài cạnh tiếp đất thì đầu ngoài vẫn nhấc chừng ấy
   return [[0, 0], [0, h], [w, h - up]].map(([u, v]) => {
     let W = w, H = h; if (g.flip) u = W - u;
     for (let i = 0; i < g.dir; i++) { [u, v] = [H - v, u];[W, H] = [H, W]; }
