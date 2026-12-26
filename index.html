@@ -162,8 +162,8 @@ button:disabled{opacity:.5;cursor:not-allowed}
     <label class="chk"><input type="checkbox" id="holes"> Cắt lỗ rỗng bên trong hình và xếp hình khác vào lỗ</label>
     <label>Lỗ nhỏ nhất được cắt (mm)<input type="number" id="holeMin" value="15" min="2" max="500" step="1"></label>
     <div class="note">Chỉ với kiểu đường bế theo viền hình. Lỗ trong suốt nằm hẳn bên trong hình, rộng từ số này trở lên, được cắt riêng (cách mép hình đúng khoảng bo); hình nhỏ được xếp vào lỗ nếu vừa. Lỗ nhỏ hơn giữ nguyên như cũ (không cắt). File AI/PDF có sẵn nét cắt lỗ bên trong cũng được xếp hình vào lỗ. Máy cắt sẽ cắt hình trong lỗ trước, rồi tới lỗ, cuối cùng là viền ngoài.</div>
-    <label>Độ sai lệch cho phép (mm)<input type="number" id="tol" value="0.1" min="0.02" max="1" step="0.02"></label>
-    <div class="note">Sai lệch càng lớn thì càng ít điểm, máy chạy càng nhanh. 0,1 mm là mức khuyên dùng.</div>
+    <label>Độ sai lệch cho phép (mm)<input type="number" id="tol" value="0.15" min="0.02" max="1" step="0.01"></label>
+    <div class="note">Sai lệch càng lớn thì càng ít điểm, máy chạy càng nhanh. 0,15 mm là mức khuyên dùng; đường cong nhỏ bị gãy khúc thì giảm còn 0,1.</div>
     </div>
   </div>
 
@@ -337,7 +337,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
       <label>Xoay (°)<input type="number" id="tAng" value="0" min="-360" max="360" step="15"></label>
       <label title="Tô kênh Spot1 dưới chữ như hình in. Bỏ tick: chữ chỉ in màu, không có Spot1"><input type="checkbox" id="tSpot" checked>Có kênh Spot1</label>
     </span>
-    <label class="chk" id="pRepBox" title="Nét vẽ khép kín phủ ra ngoài đường cắt tự động thì máy cắt theo nét vẽ. Bỏ tick: cắt cả hai đường"><input type="checkbox" id="pRep" checked>Thay đường cắt cũ</label>
+    <label class="chk" id="pRepBox" title="Nét vẽ phủ kín đường cắt cũ thì máy cắt theo nét vẽ. Nét vẽ đè lên một phần đường cắt khác thì nhập thành 1 đường, lấy theo phần rộng hơn. Bỏ tick: cắt cả hai đường"><input type="checkbox" id="pRep" checked>Thay / nhập đường cắt cũ</label>
     <button type="button" id="pLink"></button>
     <button type="button" id="pDup">Nhân đôi</button>
     <button type="button" id="pDel">Xoá</button>
@@ -1115,6 +1115,82 @@ function simplifyClosed(L, tol) {
   const a = dpOpen(L.slice(0, far + 1), tol), b = dpOpen(L.slice(far).concat([L[0]]), tol);
   return a.concat(b.slice(1, -1));
 }
+// ---- bớt điểm: đường gấp khúc ít điểm nhất mà mọi chỗ vẫn lệch không quá tol
+function linkFit(P, T) { // P hở; đoạn dài nhất có thể trong nón sai lệch T → ít đỉnh nhất, trả về chỉ số các đỉnh giữ lại. reach: giới hạn độ dài một đoạn để hình lớn không tính lâu
+  const n = P.length, reach = Math.max(100, Math.min(800, Math.round(4e6 / n))), cnt = new Int32Array(n).fill(1e9), pre = new Int32Array(n).fill(-1), err = new Float64Array(n); cnt[0] = 0;
+  for (let i = 0; i < n - 1; i++) {
+    const [ax, ay] = P[i]; let lo = -Infinity, hi = Infinity, ba = 0, has = false, far = 0;
+    for (let j = i + 1, e = Math.min(n, i + reach); j < e; j++) {
+      const dx = P[j][0] - ax, dy = P[j][1] - ay, d = Math.hypot(dx, dy); let a = 0;
+      if (has) { a = Math.atan2(dy, dx) - ba; if (a > Math.PI) a -= 2 * Math.PI; else if (a < -Math.PI) a += 2 * Math.PI; }
+      if (j === i + 1 || (!has || (a >= lo && a <= hi)) && d >= far - T) {
+        const c = cnt[i] + 1, e = err[i] + 1 / Math.max(d, 1e-6);
+        if (c < cnt[j] || (c === cnt[j] && e < err[j])) { cnt[j] = c; pre[j] = i; err[j] = e; }
+      }
+      if (d > far) far = d;
+      if (d < far - 2 * T) break; // đường đã quay ngược lại
+      if (d > T) {
+        if (!has) { has = true; ba = Math.atan2(dy, dx); a = 0; }
+        const w = Math.asin(T / d); if (a - w > lo) lo = a - w; if (a + w < hi) hi = a + w;
+        if (lo > hi) break;
+      }
+    }
+  }
+  const K = []; for (let k = n - 1; k >= 0; k = pre[k]) K.push(k);
+  return K.reverse();
+}
+function midLine(P, a, b) { // đường thẳng đi giữa các điểm a..b: [điểm, hướng]
+  const [ax, ay] = P[a], dx = P[b][0] - ax, dy = P[b][1] - ay, l = Math.hypot(dx, dy); if (l < 1e-9) return null;
+  const ux = dx / l, uy = dy / l; let lo = 0, hi = 0;
+  for (let i = a + 1; i < b; i++) { const d = (P[i][1] - ay) * ux - (P[i][0] - ax) * uy; if (d < lo) lo = d; if (d > hi) hi = d; }
+  const m = (lo + hi) / 2; return [ax - uy * m, ay + ux * m, ux, uy];
+}
+function segDist(q, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l)) : 0; return Math.hypot(q[0] - a[0] - t * dx, q[1] - a[1] - t * dy); }
+function selfCross(V, closed) { // đường có tự cắt nhau ở chỗ nào không (quét theo x)
+  const E = [], n = V.length, s = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < (closed ? n : n - 1); i++) { const a = V[i], b = V[(i + 1) % n]; E.push([Math.min(a[0], b[0]), Math.max(a[0], b[0]), a, b]); }
+  E.sort((u, v) => u[0] - v[0]);
+  for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length && E[j][0] <= E[i][1]; j++) {
+    const [, , a, b] = E[i], [, , c, d] = E[j]; if (a === d || b === c) continue;
+    if (s(a, b, c) * s(a, b, d) < 0 && s(c, d, a) * s(c, d, b) < 0) return true;
+  }
+  return false;
+}
+function fitPath(P, tol, closed) {
+  const n = P.length; if (n < 4) return P.slice();
+  const run = T => {
+    const K = linkFit(P, T), m = K.length - 1, S = []; if (closed && m < 3) return null;
+    for (let i = 0; i < m; i++) S.push(midLine(P, K[i], K[i + 1]));
+    let V = K.map((k, i) => {
+      const q = P[k]; if (!closed && (i === 0 || i === m)) return q;
+      const A = S[(i + m - 1) % m], B = S[i % m]; if (!A || !B) return q;
+      // đỉnh dời đi phải còn sát đường gốc
+      const near = (v, a, b) => { for (let j = a; j < b; j++) if (segDist(v, P[j], P[j + 1]) <= 1.1 * tol) return true; return false; };
+      const ok = v => Math.hypot(v[0] - q[0], v[1] - q[1]) <= 1.5 * T && (near(v, k, K[i + 1] || k) || near(v, i ? K[i - 1] : K[m - 1], i ? k : n - 1) || (i === m && near(v, 0, K[1])));
+      const c = A[2] * B[3] - A[3] * B[2], t = ((B[0] - A[0]) * B[3] - (B[1] - A[1]) * B[2]) / c, v = [A[0] + A[2] * t, A[1] + A[3] * t];
+      if (Math.abs(c) > 0.02 && ok(v)) return v;
+      const da = (q[0] - A[0]) * A[2] + (q[1] - A[1]) * A[3], db = (q[0] - B[0]) * B[2] + (q[1] - B[1]) * B[3], w = [(A[0] + A[2] * da + B[0] + B[2] * db) / 2, (A[1] + A[3] * da + B[1] + B[3] * db) / 2];
+      return ok(w) ? w : q;
+    });
+    const bad = K.map(() => false); // hai đỉnh sát nhau bị đổi chỗ: trả cả hai về điểm thật
+    for (let i = 0; i < m; i++) { const a = P[K[i]], b = P[K[i + 1]]; if ((V[i + 1][0] - V[i][0]) * (b[0] - a[0]) + (V[i + 1][1] - V[i][1]) * (b[1] - a[1]) <= 0) bad[i] = bad[i + 1] = true; }
+    if (closed && (bad[0] || bad[m])) bad[0] = bad[m] = true;
+    V = V.map((v, i) => bad[i] ? P[K[i]] : v);
+    // đo lại từng đoạn; đoạn nào còn lệch quá tol thì tách bằng điểm thật
+    const out = [];
+    const split = (a, b, A, B) => { let md = tol, mi = -1; for (let i = a + 1; i < b; i++) { const d = segDist(P[i], A, B); if (d > md) { md = d; mi = i; } } if (mi < 0) return; split(a, mi, A, P[mi]); out.push(P[mi]); split(mi, b, P[mi], B); };
+    for (let i = 0; i < m; i++) { out.push(V[i]); split(K[i], K[i + 1], V[i], V[i + 1]); }
+    if (!closed) out.push(V[m]);
+    return out;
+  };
+  let best = null; for (const k of [1.9, 1.5, 1.1]) { const o = run(tol * k); if (o && (!best || o.length < best.length) && !selfCross(o, closed)) best = o; }
+  return best || (closed ? simplifyClosed(P.slice(0, -1), tol) : dpOpen(P, tol));
+}
+function fitClosed(L, tol) { // bắt đầu ở điểm xa tâm nhất (thường là góc) để chỗ nối không thừa đỉnh
+  const n = L.length; if (n < 5) return L; let cx = 0, cy = 0, s = 0, md = -1; for (const [x, y] of L) { cx += x / n; cy += y / n; }
+  for (let i = 0; i < n; i++) { const d = (L[i][0] - cx) ** 2 + (L[i][1] - cy) ** 2; if (d > md) { md = d; s = i; } }
+  return fitPath(L.slice(s).concat(L.slice(0, s), [L[s]]), tol, true);
+}
 function fnv(u8) { let h = 2166136261; for (let i = 0; i < u8.length; i++) { h ^= u8[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
 
 function params() {
@@ -1274,7 +1350,7 @@ async function buildGeometry(p) {
       for (const C of f.ai.loops) {
         let L = C.map(([x, y]) => [x * k + P, y * k + P]);
         if (area(L) > 0) L.reverse(); // cùng chiều với đường cắt app tự tạo
-        L = simplifyClosed(L, p.tol);
+        L = fitClosed(L, p.tol);
         if (L.length < 3) continue;
         aiLoops.push(L);
         cx.beginPath(); L.forEach(([x, y], j) => j ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.closePath(); cx.fill();
@@ -1376,7 +1452,7 @@ async function buildGeometry(p) {
         L = L.map(([x, y]) => [x * r, y * r]);
         const a = area(L);
         if (a > -2 && !(hole && a > 2)) continue; // bỏ lỗ và mảnh vụn < 2 mm² (lỗ được cắt: vòng ngược chiều, giữ lại)
-        L = simplifyClosed(smooth(L, 2), p.tol);
+        L = fitClosed(smooth(L, 2), p.tol);
         if (L.length >= 3) loops.push(L);
       }
       // vùng chiếm chỗ = (vùng cắt cuối ∪ hình) nới thêm nửa khoảng cách giữa 2 đường cắt
@@ -2251,21 +2327,83 @@ function ringsCross(A, B, bA, bB) { // 2 vòng kín có cắt ngang nhau không
 }
 const covers = (P, bP, L, bL) => bbIn(bL, bP) && inPoly(P, L[0][0], L[0][1]) && !ringsCross(P, L, bP, bL); // P phủ kín L
 const tops = it => it.tops || (it.tops = it.paths.map(L => ({ L, bb: bbOf(L) })).filter((a, i, A) => !A.some((b, j) => j !== i && covers(b.L, b.bb, a.L, a.bb)))); // đường cắt ngoài cùng của tem (không kể lỗ và nét cắt bên trong)
-// { dead: các đường cắt tự động đã bị thay, by: nét vẽ → số tem nó phủ, n: số tem được thay, hit: số nét đè lên đường khác, out: số nét ra ngoài khung máy cắt }
+// nhập các vòng kín chồng nhau thành 1 vòng: viền ngoài của phần gộp (khoảng hở lọt bên trong bị bỏ). Không ghép được thì trả về null
+function unionOuter(rings) {
+  // xê dịch vài phần vạn mm để không có cạnh nào trùng khít nhau
+  const A = rings.map((P, k) => { const q = P.map(([x, y]) => [x + k * 1.37e-4, y + k * 0.91e-4]); return { P: q, bb: bbOf(q), simple: !selfCross(q, true) }; });
+  const wind = (P, x, y) => { let w = 0; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[j], b = P[i]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) w += b[1] > a[1] ? 1 : -1; } return w !== 0; };
+  const inR = (R, x, y) => x >= R.bb[0] && x <= R.bb[2] && y >= R.bb[1] && y <= R.bb[3] && wind(R.P, x, y);
+  const E = []; A.forEach((R, r) => R.P.forEach((a, i) => { const b = R.P[(i + 1) % R.P.length]; if (a[0] !== b[0] || a[1] !== b[1]) E.push({ r, a, b, bb: bbOf([a, b]), c: [] }); }));
+  const nodes = [], id = new Map(), nid = q => { if (!id.has(q)) { id.set(q, nodes.length); nodes.push(q); } return id.get(q); };
+  const O = E.slice().sort((u, v) => u.bb[0] - v.bb[0]);
+  for (let i = 0; i < O.length; i++) for (let j = i + 1; j < O.length && O[j].bb[0] <= O[i].bb[2]; j++) {
+    const u = O[i], v = O[j]; if ((u.r === v.r && A[u.r].simple) || !bbHit(u.bb, v.bb) || u.b === v.a || v.b === u.a) continue;
+    const dx = u.b[0] - u.a[0], dy = u.b[1] - u.a[1], ex = v.b[0] - v.a[0], ey = v.b[1] - v.a[1], d = dx * ey - dy * ex; if (!d) continue;
+    const t = ((v.a[0] - u.a[0]) * ey - (v.a[1] - u.a[1]) * ex) / d, w = ((v.a[0] - u.a[0]) * dy - (v.a[1] - u.a[1]) * dx) / d;
+    if (t <= 0 || t >= 1 || w <= 0 || w >= 1) continue;
+    const q = [u.a[0] + dx * t, u.a[1] + dy * t]; u.c.push([t, q]); v.c.push([w, q]);
+  }
+  const next = new Map(), sgn = A.map(R => area(R.P) < 0 ? -1 : 1);
+  for (const e of E) {
+    e.c.sort((u, v) => u[0] - v[0]); const Q = [e.a, ...e.c.map(c => c[1]), e.b];
+    for (let i = 1; i < Q.length; i++) {
+      let a = Q[i - 1], b = Q[i]; const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2; if (A.some((R, r) => r !== e.r && inR(R, x, y))) continue;
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!l) return null;
+      if (A[e.r].simple) { if (sgn[e.r] < 0) [a, b] = [b, a]; }
+      else { const h = Math.min(1e-4, l / 10), nx = -(b[1] - a[1]) / l * h, ny = (b[0] - a[0]) / l * h, p = wind(A[e.r].P, x + nx, y + ny), q = wind(A[e.r].P, x - nx, y - ny); if (p === q) continue; if (!p) [a, b] = [b, a]; }
+      const k = nid(a); if (!next.has(k)) next.set(k, []); next.get(k).push(nid(b));
+    }
+  }
+  const all = [];
+  for (const k0 of [...next.keys()]) while (next.get(k0) && next.get(k0).length) {
+    const L = []; let k = k0; do { const n = next.get(k); if (!n || !n.length) return null; L.push(nodes[k]); k = n.pop(); } while (k !== k0);
+    all.push(L);
+  }
+  if (!all.length) return null;
+  all.sort((u, v) => Math.abs(area(v)) - Math.abs(area(u))); let best = all.shift();
+  for (let more = true; more;) { // nét tự cắt chéo (hình số 8): các phần chỉ chạm nhau ở 1 điểm vẫn đi liền thành 1 đường
+    more = false;
+    for (let i = 0; i < all.length; i++) {
+      const L = all[i], j = L.findIndex(q => best.includes(q)); if (j < 0) continue;
+      const a = L[j], b = L[(j + 1) % L.length]; if (inPoly(best, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) continue; // khoảng hở bên trong
+      best.splice(best.indexOf(a), 0, ...L.slice(j), ...L.slice(0, j)); all.splice(i, 1); more = true; break;
+    }
+  }
+  best = best.filter((q, i) => { const p = best[(i || best.length) - 1]; return Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.02; });
+  if (area(best) > 0) best.reverse(); // cùng chiều với đường cắt app tự tạo
+  return best.length > 2 ? best : null;
+}
+// { dead: các đường cắt tự động đã bị thay, by: nét vẽ → số đường cắt nó phủ hoặc đè lên, n: số tem được thay, join: các đường đã nhập, gone: nét vẽ đã nhập vào đường chung, hit: số nét đè lên đường khác, out: số nét ra ngoài khung máy cắt }
 function coverOf(sh) {
   const key = sh.extraVer || 0; if (sh.cov && sh.cov.key === key) return sh.cov;
-  const R = sh.cov = { key, dead: new Set(), by: new Map(), n: 0, hit: 0, out: 0, near: 0 }; if (sh.grid) return R; // chia vạch: đường cắt chung cả hàng, không thay riêng được
-  const E = (sh.extra || []).filter(e => e.closed && e.pts.length > 2 && !(e.shape && e.shape.t === 'tri')).map(e => ({ e, P: e.pts, bb: bbOf(e.pts) })), used = [];
+  const R = sh.cov = { key, dead: new Set(), by: new Map(), join: [], gone: new Set(), n: 0, hit: 0, out: 0, near: 0 }; if (sh.grid) return R; // chia vạch: đường cắt chung cả hàng, không thay riêng được
+  const E = (sh.extra || []).filter(e => e.closed && e.pts.length > 2 && !(e.shape && e.shape.t === 'tri')).map(e => ({ e, P: e.pts, bb: bbOf(e.pts) })), used = [], cross = [];
   for (const q of E) {
-    let n = 0, near = false; // near: trùm quá nửa đường cắt của tem nhưng còn hụt
-    for (const it of sh.items) { if (!bbHit(it.bb, q.bb)) continue; for (const t of tops(it)) if (!covers(q.P, q.bb, t.L, t.bb)) near = near || (t.L.filter(v => inPoly(q.P, v[0], v[1])).length > t.L.length / 2 && inPoly(q.P, (t.bb[0] + t.bb[2]) / 2, (t.bb[1] + t.bb[3]) / 2)); else { n++; if (!q.e.keep) { if (!R.dead.has(t.L)) R.n++; R.dead.add(t.L); } } }
-    if (near && !n && !q.e.keep) R.near++;
-    if (n) { R.by.set(q.e, n); if (!q.e.keep) used.push(q); }
+    let n = 0, m = 0; q.g = q;
+    for (const it of sh.items) {
+      if (!bbHit(it.bb, q.bb)) continue;
+      for (const t of tops(it)) {
+        if (covers(q.P, q.bb, t.L, t.bb)) { n++; if (!q.e.keep) { if (!R.dead.has(t.L)) R.n++; R.dead.add(t.L); } }
+        else if ((!q.e.gid || q.e.it === it) && bbHit(t.bb, q.bb) && ringsCross(q.P, t.L, q.bb, t.bb)) { m++; if (!q.e.keep) cross.push([q, t]); } // nét áp theo mẫu chỉ nhập với tem của nó
+      }
+    }
+    if (n + m) R.by.set(q.e, n + m);
+    if (n && !q.e.keep) used.push(q);
+  }
+  // các nét / đường cắt đè lên nhau → gom nhóm, mỗi nhóm thành 1 đường
+  const top = q => { while (q.g !== q) q = q.g; return q; }, T = new Map(), same = (a, b) => !a.e.gid || !b.e.gid || a.e.it === b.e.it;
+  for (const [q, t] of cross) { if (R.dead.has(t.L)) continue; if (!T.has(t.L)) { const o = { L: t.L }; o.g = o; T.set(t.L, o); } top(q).g = top(T.get(t.L)); }
+  E.forEach((a, i) => { for (let j = i + 1; j < E.length; j++) { const b = E[j]; if (!bbHit(a.bb, b.bb) || !same(a, b) || !ringsCross(a.P, b.P, a.bb, b.bb)) continue; for (const q of [a, b]) if (!R.by.has(q.e)) R.by.set(q.e, 1); if (!a.e.keep && !b.e.keep) top(a).g = top(b); } });
+  const G = new Map(); for (const o of [...E.filter(q => !q.e.keep), ...T.values()]) { const g = top(o); if (!G.has(g)) G.set(g, []); G.get(g).push(o); }
+  for (const g of G.values()) {
+    if (g.length < 2) continue;
+    const L = unionOuter(g.map(o => o.L || o.P)), ex = g.filter(o => o.e); if (!L) { R.near += ex.length; continue; }
+    R.join.push(L); const its = sh.items.filter(it => tops(it).some(t => g.some(o => o.L === t.L) || g.some(o => o.e && R.dead.has(t.L) && covers(o.P, o.bb, t.L, t.bb)))).length; if (its > 1) R.multi = Math.max(R.multi || 0, its); for (const o of g) if (o.e) { R.gone.add(o.e); if (!used.includes(o)) used.push(o); } else R.dead.add(o.L);
   }
   const F = sh.mf || [0, 0, sh.W, sh.H];
   used.forEach((q, i) => {
     if (!bbIn(q.bb, F)) R.out++;
-    if (sh.items.some(it => bbHit(it.bb, q.bb) && tops(it).some(t => !R.dead.has(t.L) && bbHit(t.bb, q.bb) && ringsCross(q.P, t.L, q.bb, t.bb))) || used.some((o, j) => j !== i && bbHit(o.bb, q.bb) && ringsCross(q.P, o.P, q.bb, o.bb))) R.hit++;
+    if (sh.items.some(it => bbHit(it.bb, q.bb) && tops(it).some(t => !R.dead.has(t.L) && bbHit(t.bb, q.bb) && ringsCross(q.P, t.L, q.bb, t.bb))) || used.some((o, j) => j !== i && !(R.gone.has(q.e) && R.gone.has(o.e) && top(o) === top(q)) && bbHit(o.bb, q.bb) && ringsCross(q.P, o.P, q.bb, o.bb))) R.hit++;
   });
   return R;
 }
@@ -2742,14 +2880,17 @@ function draw() {
   const u = dpr / k; // 1 điểm ảnh màn hình tính bằng mm: nét và chấm giữ nguyên cỡ khi phóng to
   ctx.strokeStyle = '#e0157a'; ctx.lineWidth = u; ctx.lineJoin = 'round';
   ctx.beginPath();
-  const dead = coverOf(sh).dead;
+  if (DR.op || sh.covLive) { sh.cov = null; sh.covLive = !!DR.op; } // đang kéo: tính lại để thấy ngay đường sẽ nhập
+  const C = coverOf(sh), dead = C.dead;
   if (sh.grid) for (const L of cutPlan(sh, p).loops) { if (L.extra) continue; ctx.moveTo(L[0][0], L[0][1]); ctx.lineTo(L[1][0], L[1][1]); }
   else for (const it of sh.items) for (const L of it.paths) { if (dead.has(L)) continue; ctx.moveTo(L[0][0], L[0][1]); for (let i = 1; i < L.length; i++) ctx.lineTo(L[i][0], L[i][1]); ctx.closePath(); }
   ctx.stroke();
   // đường cắt vẽ thêm bằng tay (cùng màu đường cắt, nét dày hơn chút) và nét đang vẽ dở (xanh)
   ctx.save(); ctx.lineWidth = 1.5 * u; ctx.lineCap = 'round';
   const path = (P, closed) => { ctx.beginPath(); P.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); if (closed) ctx.closePath(); ctx.stroke(); };
-  for (const e of sh.extra || []) path(e.pts, e.closed);
+  for (const e of sh.extra || []) if (!C.gone.has(e)) path(e.pts, e.closed);
+  for (const L of C.join) path(L, true);
+  if (C.gone.size) { ctx.save(); ctx.strokeStyle = 'rgba(26,115,232,.6)'; ctx.lineWidth = u; ctx.setLineDash([3 * u, 4 * u]); for (const e of C.gone) path(e.pts, true); ctx.restore(); } // nét gốc của đường đã nhập: chỉ để bấm chọn, không cắt
   if (DR.tmp) { ctx.strokeStyle = '#1a73e8'; path(DR.tmp.pts, true); ctx.strokeStyle = '#e0157a'; }
   const pick = DR.tmp || curSel();
   if (pick) { // khung chọn + ô kéo đổi cỡ
@@ -3130,9 +3271,10 @@ function spawn(L, keep) { // đặt bản sao lên mọi tem của file (trừ t
   for (const sh of S.plan.sheets) for (const it of sh.items) if (it.fi === fi) { n++; if (it !== keep) { const c = toItem(L, it); if (isText(c)) (sh.texts || (sh.texts = [])).push(c); else (sh.extra || (sh.extra = [])).push(c); } }
   return n;
 }
+const crossIt = (o, it) => { if (isText(o) || !o.closed) return false; const b = bbOf(o.pts); return bbHit(it.bb, b) && tops(it).some(t => ringsCross(o.pts, t.L, b, t.bb)); }; // nét khép kín đè lên một phần đường cắt của tem
 function linkObj(o) { // biến nét vẽ / chữ o trên tờ đang xem thành nét theo mẫu; trả về true nếu được
   const sh = curSheet(), R = samples(o), area = it => (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]);
-  const W = sh.items.filter(q => wraps(o, q)), it = W.length === 1 ? W[0] : sh.items.filter(q => R.every(p => inItem(q, p))).sort((a, b) => area(a) - area(b))[0];
+  const W = sh.items.filter(q => wraps(o, q)), X = W.length ? [] : sh.items.filter(q => crossIt(o, q)), it = W.length === 1 ? W[0] : X.length === 1 ? X[0] : sh.items.filter(q => R.every(p => inItem(q, p))).sort((a, b) => area(a) - area(b))[0];
   if (!it) {
     if (W.length > 1) { log('Nét vẽ phủ ' + W.length + ' tem nên chỉ giữ riêng ở chỗ này, không áp cho các hình cùng mẫu.', 'warn'); return false; }
     if (sh.items.some(q => R.some(p => inItem(q, p)))) log('Nét vẽ không nằm trọn trong một tem nên chỉ giữ riêng ở chỗ này, không áp cho các hình cùng mẫu.', 'warn');
@@ -3151,7 +3293,7 @@ function syncLink(o, keep) { // sửa 1 bản → các bản khác theo; keep = 
 }
 function commitLink(o) { // chốt sau khi sửa: đường cắt theo mẫu không được ra khỏi tem, nếu ra thì trả về chỗ cũ
   const L = o && S.links.get(o.gid); if (!L) return;
-  if (!isText(o) && !wraps(o, o.it) && !samples(o).every(p => inItem(o.it, p))) { Object.assign(o, toItem(L, o.it)); log('Đường cắt áp theo mẫu phải nằm trọn trong tem hoặc phủ kín ra ngoài tem, nên đã trả về vị trí cũ.', 'warn'); }
+  if (!isText(o) && !wraps(o, o.it) && !crossIt(o, o.it) && !samples(o).every(p => inItem(o.it, p))) { Object.assign(o, toItem(L, o.it)); log('Đường cắt áp theo mẫu phải nằm trong tem, đè lên đường cắt của tem hoặc phủ kín tem, nên đã trả về vị trí cũ.', 'warn'); }
   syncLink(o, true); if (!isText(o)) plansDirty();
 }
 function dropLink(gid, keep) { // bỏ nhóm; keep = bản được giữ lại làm nét riêng
@@ -3222,9 +3364,9 @@ function drHint() {
     : DR.mode === 'text' ? 'Bấm lên tờ để đặt chữ, rồi gõ nội dung ở hàng trên. Chữ được in vào file TIF, không phải đường cắt. '
     : curSel() ? 'Kéo = dời (Shift: thẳng ngang / dọc) · Alt + kéo = nhân bản · ô vuông = đổi cỡ (Shift giữ tỉ lệ) · đưa chuột ra ngoài 4 góc rồi kéo = xoay (Shift: từng nấc 15°) · phím mũi tên = nhích 1 mm (Shift: 10 mm) · Delete = xoá. '
     : n + m + g ? 'Bấm vào nét vẽ hoặc chữ để chọn và sửa. ' : '') + (n + m ? [n && n + ' nét vẽ', m && m + ' chữ'].filter(Boolean).join(', ') + ' riêng trên tờ này (xếp lại sẽ mất). ' : '') + (g ? g + ' nét / chữ áp theo mẫu (xếp lại vẫn giữ). ' : '');
-  const C = sh && coverOf(sh); if (C && (C.n || C.near)) {
-    const b = document.createElement('b'), bad = (C.near ? ' Có ' + C.near + ' nét chưa phủ kín hết đường cắt cũ nên máy vẫn cắt cả hai.' : '') + (C.hit ? ' Có ' + C.hit + ' nét đè lên đường cắt bên cạnh.' : '') + (C.out ? ' Có ' + C.out + ' nét ra ngoài ' + (sh.mf ? 'khung dấu định vị, phần đó máy không cắt đúng.' : 'mép tờ.') : '');
-    b.className = bad ? 'err' : 'ok'; b.textContent = (C.n ? 'Cắt theo nét vẽ, đã bỏ đường cắt cũ của ' + C.n + ' tem.' : '') + bad; $('drHint').append(b);
+  const C = sh && coverOf(sh); if (C && (C.n || C.near || C.join.length)) {
+    const b = document.createElement('b'), bad = (C.near ? ' Có ' + C.near + ' nét không nhập được với đường cắt cũ nên máy vẫn cắt cả hai.' : '') + (C.hit ? ' Có ' + C.hit + ' nét đè lên đường cắt bên cạnh.' : '') + (C.out ? ' Có ' + C.out + ' nét ra ngoài ' + (sh.mf ? 'khung dấu định vị, phần đó máy không cắt đúng.' : 'mép tờ.') : '');
+    b.className = bad ? 'err' : 'ok'; b.textContent = [C.n && 'Cắt theo nét vẽ, đã bỏ đường cắt cũ của ' + C.n + ' tem.', C.join.length && 'Đã nhập các đường chồng nhau thành ' + C.join.length + ' đường cắt, lấy theo phần rộng hơn (nét đứt xanh không cắt).' + (C.multi ? ' Lưu ý: có đường nối chung ' + C.multi + ' tem.' : '')].filter(Boolean).join(' ') + bad; $('drHint').append(b);
   }
   syncProps();
 }
@@ -3241,7 +3383,7 @@ function drFinish(closed) {
     if (DR.mode === 'pts') { e.nodes = P; rebuild(e); P = e.pts; }
     if (DR.mode === 'free') { // làm mượt nét tay, bớt điểm
       for (let it = 0; it < 2; it++) P = P.map((q, i) => i === 0 || i === P.length - 1 ? q : [(P[i - 1][0] + 2 * q[0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * q[1] + P[i + 1][1]) / 4]);
-      P = closed ? simplifyClosed(P, tol) : dpOpen(P, tol);
+      P = closed ? fitClosed(P, tol) : fitPath(P, tol, false);
     }
     if (P.length > (closed ? 2 : 1)) {
       e.pts = P; const j = closed ? null : joinEnds(e, sh), o = j || e; (sh.extra || (sh.extra = [])).push(o);
@@ -3423,7 +3565,7 @@ new ResizeObserver(() => { // đổi cỡ cửa sổ: canvas có kích thước 
 const loopEnd = L => (L.open ? L[L.length - 1] : L[0]);
 // ghép nét vẽ tay vào cuối thứ tự cắt: lần lượt nét gần dao nhất, vào ở đầu/đỉnh gần nhất
 function withExtra(plan, sh, O) {
-  const ex = (sh.extra || []).filter(e => e.pts.length > 1);
+  const C = coverOf(sh), ex = (sh.extra || []).filter(e => e.pts.length > 1 && !C.gone.has(e)).concat(C.join.map(pts => ({ pts, closed: true }))); // nét đã nhập thì cắt theo đường chung
   if (!ex.length) return plan;
   const dist = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
   const last = plan.loops[plan.loops.length - 1];
